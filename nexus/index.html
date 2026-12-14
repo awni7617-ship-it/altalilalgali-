@@ -359,24 +359,35 @@ function lmFacts(k){const cl=k.map(b=>b[1]),n=cl.length-1,c=cl[n];
   let g=0,l=0;for(let i=1;i<=14&&i<=n;i++){const d=cl[i]-cl[i-1];d>0?g+=d:l-=d}g/=14;l/=14;
   for(let i=15;i<=n;i++){const d=cl[i]-cl[i-1];g=(g*13+Math.max(d,0))/14;l=(l*13+Math.max(-d,0))/14}
   return{price:c,chg24:c/cl[Math.max(0,n-24)]-1,chg7d:c/cl[Math.max(0,n-168)]-1,rsi:+(l?100-100/(1+g/l):100).toFixed(1),trend:cl.length>=50&&ema(20)>ema(50)?'up':'down',spark:cl.slice(-48).map(v=>+v.toPrecision(5))}}
+let lmErr=null;
+const mcpData=r=>{let p=r?.payload??r?.structuredContent;if(p==null&&Array.isArray(r?.content)){const t=r.content.find(x=>x.type==='text')?.text;try{p=JSON.parse(t)}catch(e){p=t}}if(typeof p==='string'){try{p=JSON.parse(p)}catch(e){}}return p};
+const findKey=(x,k,d=0)=>{if(!x||typeof x!=='object'||d>10)return null;if(Array.isArray(x[k]))return x[k];for(const v of Object.values(x)){const h=findKey(v,k,d+1);if(h)return h}return null};
 async function liveMarket(force){if(lmBusy)return;
   const stale=!MK.updated||Date.now()-MK.updated>75*60e3;
   const need=COINS.filter(c=>stale||force||!MK.coins?.[c]).filter(c=>force||!LM.coins[c]||Date.now()-LM.t>10*60e3);
-  if(!need.length)return;lmBusy=true;
-  try{const mcp=await claude.use('mcp');if(!mcp)return;
-    const r=await mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:need.map(c=>({tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_CANDLES',arguments:{product_id:c+'-USD',granularity:'1h',limit:200}})),sync_response_to_workbench:false,thought:'Read coin prices from Coinbase to show them in Nexus (read only).',current_step:'READ_PRICES'},{cache:false});
-    let p=r.payload;if(typeof p==='string'){try{p=JSON.parse(p)}catch(e){}}
-    const res=p?.data?.results||p?.results||[];const got={};
-    res.forEach((x,i)=>{const c=need[x.index??i],arr=x?.response?.data?.candles;if(!c||!Array.isArray(arr)||arr.length<30)return;
-      const k=arr.map(b=>[+b.start,+b.close]).filter(b=>isFinite(b[1])&&b[1]>0).sort((a,b)=>a[0]-b[0]);if(k.length>=30)got[c]=lmFacts(k)});
-    if(Object.keys(got).length){LM={t:Date.now(),coins:{...LM.coins,...got}};LS.set('nexus-lm',LM);mergeLM();render()}}
-  catch(e){}
+  if(!need.length)return;lmBusy=true;let mcp;
+  try{mcp=await claude.use('mcp');if(!mcp){lmErr='unavailable';return}
+    // 1) one small request: current price and 24h change for every coin we need
+    const r1=await mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:[{tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_LIST',arguments:{product_ids:need.map(c=>c+'-USD').join(','),product_type:'SPOT'}}],sync_response_to_workbench:false,thought:'Read coin prices from Coinbase to show them in Nexus (read only).',current_step:'READ_PRICES'},{cache:false});
+    const prods=findKey(mcpData(r1),'products')||[];const got={};
+    for(const p of prods){const c=String(p.base_currency_id||p.product_id||'').split('-')[0];if(!need.includes(c)||!(+p.price>0))continue;
+      const old=LM.coins[c]||MK.coins?.[c]||{};got[c]={...old,price:+p.price,chg24:(+p.price_percentage_change_24h||0)/100,chg7d:old.chg7d??null}}
+    if(!Object.keys(got).length)throw{code:'no_prices'};
+    LM={t:Date.now(),coins:{...LM.coins,...got}};LS.set('nexus-lm',LM);lmErr=null;mergeLM();render();
+    // 2) charts (nice to have): last ~60 hourly prices per coin
+    try{const r2=await mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:need.map(c=>({tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_CANDLES',arguments:{product_id:c+'-USD',granularity:'1h'}})),sync_response_to_workbench:false,thought:'Read recent coin prices from Coinbase to draw charts in Nexus (read only).',current_step:'READ_CHARTS'},{cache:false});
+      const res=findKey(mcpData(r2),'results')||[];
+      res.forEach((x,i)=>{const c=need[x.index??i],arr=findKey(x,'candles');if(!c||!arr||arr.length<20)return;
+        const k=arr.map(b=>[+b.start,+b.close]).filter(b=>isFinite(b[1])&&b[1]>0).sort((a,b)=>a[0]-b[0]);if(k.length<20)return;
+        const f=lmFacts(k);LM.coins[c]={...(LM.coins[c]||{}),spark:f.spark,rsi:f.rsi,trend:f.trend,chg7d:k.length>168?f.chg7d:(LM.coins[c]?.chg7d??null)}});
+      LS.set('nexus-lm',LM);mergeLM();render()}catch(e){}}
+  catch(e){lmErr=e?.code||'error';render()}
   finally{lmBusy=false}}
 const price=c=>MK.coins?.[c]?.price;
 const activeBots=()=>Object.entries(S.bots).filter(([,b])=>b.active);
 const today=m=>m?`${m.chg24>=0?'Up':'Down'} ${Math.abs(m.chg24*100).toFixed(1)}% today`:'';
 function vol(c){const s=MK.coins?.[c]?.spark||[];if(s.length<3)return 1;let a=0;for(let i=1;i<s.length;i++)a+=Math.abs(s[i]/s[i-1]-1);return a/(s.length-1)*100}
-const facts=c=>{const m=MK.coins?.[c];return m?{coin:c,name:coinName(c),price:m.price,change_24h_pct:+(m.chg24*100).toFixed(2),change_7d_pct:+(m.chg7d*100).toFixed(2),rsi_14h:m.rsi,trend:m.trend,as_of:new Date(MK.updated).toISOString()}:null};
+const facts=c=>{const m=MK.coins?.[c];return m?{coin:c,name:coinName(c),price:m.price,change_24h_pct:+(m.chg24*100).toFixed(2),change_7d_pct:m.chg7d==null?null:+(m.chg7d*100).toFixed(2),rsi_14h:m.rsi,trend:m.trend,as_of:new Date(MK.updated).toISOString()}:null};
 
 /* ================= charts ================= */
 let gid=0;
@@ -440,8 +451,10 @@ function rHome(){
   $('alerts').innerHTML=al.join('');
   $('botCard').innerHTML=botCard(run,wait);
   const shown=allCoins?COINS:COINS.slice(0,TOP);
-  $('tiles').innerHTML=shown.map(c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`}).join('')+`<button class="lbtn" id="moreCoins" style="grid-column:1/-1">${allCoins?'Show fewer coins':'Show all '+COINS.length+' coins'}</button>`;
+  $('tiles').innerHTML=shown.map(c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?.spark?.length>1?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`}).join('')+`<button class="lbtn" id="moreCoins" style="grid-column:1/-1">${allCoins?'Show fewer coins':'Show all '+COINS.length+' coins'}</button>`;
   $('moreCoins').onclick=()=>{allCoins=!allCoins;rHome()};
+  const miss=COINS.filter(c=>!MK.coins?.[c]).length,why={approval_required:'Allow Nexus to use Composio when Claude asks, then tap ↻.',needs_reauth:'Reconnect Composio in Claude Settings → Connectors, then tap ↻.',server_not_connected:'Connect Composio in Claude Settings → Connectors, then tap ↻.',not_granted:'Allow Nexus to use Composio when Claude asks, then tap ↻.',unavailable:'This Claude app can\'t load live prices. Try claude.ai in a browser.'}[lmErr];
+  if(miss&&lmErr){$('pricesNote').textContent=`${miss} coin${miss>1?'s':''} couldn't load. ${why||'Coinbase didn\'t answer ('+lmErr+'). Tap ↻ to try again.'}`;return}
   $('pricesNote').textContent=MK.updated?`Prices from Coinbase, updated ${ago(MK.updated)}. The bot checks again in about ${nextIn()} minutes.`:'Prices appear after the bot\'s first check.'}
 function botCard(run,wait){
   if(!ST)return'';
@@ -582,9 +595,9 @@ async function aiPlan(c,amt){const v=vol(c);
   if(j&&isFinite(+j.target_pct)&&isFinite(+j.stop_pct)&&+j.target_pct>0&&+j.stop_pct>0)return{target:clamp(half(+j.target_pct),1,50),stop:clamp(half(+j.stop_pct),1,20),reason:String(j.reason||'AI picked these from recent price moves.').slice(0,240)};
   return rulePlan(c)}
 function rulePick(){const ok=COINS.filter(c=>MK.coins?.[c]).map(c=>({c,m:MK.coins[c]}));if(!ok.length)return null;
-  const good=ok.filter(x=>x.m.trend==='up'&&x.m.rsi>=45&&x.m.rsi<=65).sort((a,b)=>b.m.chg7d-a.m.chg7d);
+  const good=ok.filter(x=>x.m.trend==='up'&&x.m.rsi>=45&&x.m.rsi<=65).sort((a,b)=>(b.m.chg7d??-9)-(a.m.chg7d??-9));
   const k=good[0]||ok.find(x=>x.c==='BTC')||ok[0],rp=rulePlan(k.c);
-  return{coin:k.c,stop:rp.stop,target:rp.target,reason:good[0]?`${coinName(k.c)} has been climbing steadily this week (${pct(k.m.chg7d)}) without looking overheated.`:'No coin is climbing cleanly right now, so this is the steadiest choice. Today might be a day to put in only a little, or wait.'}}
+  return{coin:k.c,stop:rp.stop,target:rp.target,reason:good[0]?`${coinName(k.c)} has been climbing steadily ${k.m.chg7d!=null?'this week ('+pct(k.m.chg7d)+')':'lately'} without looking overheated.`:'No coin is climbing cleanly right now, so this is the steadiest choice. Today might be a day to put in only a little, or wait.'}}
 async function aiPick(){const all=COINS.map(facts).filter(Boolean);if(!all.length)return null;
   const j=await askJSON(`You help a beginner pick ONE coin to buy in a simple crypto app. Latest Coinbase data (hourly): ${JSON.stringify(all.map(f=>({...f,typical_hourly_move_pct:+vol(f.coin).toFixed(2)})))}. Prefer a coin in a steady uptrend that is not overheated (RSI roughly 45 to 65). If nothing looks good, pick the steadiest and say plainly that it's a weak day. Also give a take-profit percent and a stop-loss percent. Never promise profit. Reply ONLY with JSON: {"coin":"BTC","reason":"two short plain sentences a child could understand","target_pct":number,"stop_pct":number}`);
   const c=String(j?.coin||'').toUpperCase();
