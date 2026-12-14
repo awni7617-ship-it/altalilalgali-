@@ -52,6 +52,7 @@ nav a{display:flex;flex-direction:column;align-items:center;justify-content:cent
 nav svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 nav a.cur{color:var(--em2)}
 .tb-r{display:flex;align-items:center;gap:10px}
+.rf{width:40px;height:40px;min-height:0;min-width:0;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--s2);border:1px solid var(--line);color:var(--ink);padding:0;cursor:pointer}.rf svg{width:20px;height:20px}.rf.spin svg{animation:rfs .8s linear infinite}@keyframes rfs{to{transform:rotate(360deg)}}
 .confetti{position:fixed;inset:0;pointer-events:none;z-index:60;overflow:hidden}.confetti i{position:absolute;top:-16px;width:9px;height:14px;border-radius:2px;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
 .mrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}.mrow:last-child{border-bottom:0}a.mrow:hover{background:var(--s2)}
@@ -217,7 +218,7 @@ a.li:hover{background:var(--s2)}.li .k{font-weight:700;font-size:17px}.li .d{fon
 
 <header class="top">
   <div class="brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#03130c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-6 4 4 7-9"/></svg></span>Nexus</div>
-  <div class="tb-r"><span class="status" id="status"><i></i><span id="statusTxt">Loading</span></span><a href="#me" id="tbAv" aria-label="My account"></a></div>
+  <div class="tb-r"><span class="status" id="status"><i></i><span id="statusTxt">Loading</span></span><button id="rfBtn" class="rf" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg></button><a href="#me" id="tbAv" aria-label="My account"></a></div>
 </header>
 
 <main>
@@ -444,6 +445,11 @@ document.addEventListener('click',e=>{
   const cn=e.target.closest('[data-cancel]');if(cn){S.orders=S.orders.filter(o=>o.id!==cn.dataset.cancel);save();toast('Canceled. Nothing was bought.');render(true);return}
   const q=e.target.closest('[data-q]');if(q)ask(q.dataset.q)});
 $('askAI').onclick=()=>aiPickFlow();
+$('rfBtn').onclick=()=>{const b=$('rfBtn');if(b.classList.contains('spin'))return;b.classList.add('spin');
+  try{if(!lk)sessionStorage.setItem(UNL,Date.now())}catch(e){}
+  LS.set('nexus-cache',{MK,ST});
+  setTimeout(()=>{try{location.reload()}catch(e){}},250);
+  setTimeout(()=>{liveBalance();render(true);b.classList.remove('spin');toast('Updated.')},2500)};
 $('wdBtn').onclick=()=>{F={step:'wd'};openSheet();rFlow()};
 
 /* ================= trade flow (one screen) ================= */
