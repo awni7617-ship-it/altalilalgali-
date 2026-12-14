@@ -340,9 +340,10 @@ const fiatList=()=>(bals()||[]).filter(b=>FIAT[b.cur]&&+b.val>0);
 const mainFiat=()=>{const f=fiatList();return f.find(b=>b.cur===S.set.quote)||f[0]||{cur:S.set.quote,val:0}};
 const money=(v,cur)=>(v<0?'-':'')+(FIAT[cur]||'')+Math.abs(+v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+(FIAT[cur]?'':' '+cur);
 let lbBusy=false;
+const tmo=(p,ms=20000)=>Promise.race([p,new Promise((_,rj)=>setTimeout(()=>rj({code:'timeout'}),ms))]);
 async function liveBalance(){if(lbBusy)return;lbBusy=true;
   try{const mcp=await claude.use('mcp');if(!mcp)return;
-    const r=await mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:[{tool_slug:'COINBASE_AGENTS_MCP_COINBASE_BALANCE',arguments:{show_zero:false}}],sync_response_to_workbench:false,thought:'Read the Nexus user\'s Coinbase balances to show them in the app (read only).',current_step:'READ_BALANCE'},{cache:false});
+    const r=await tmo(mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:[{tool_slug:'COINBASE_AGENTS_MCP_COINBASE_BALANCE',arguments:{show_zero:false}}],sync_response_to_workbench:false,thought:'Read the Nexus user\'s Coinbase balances to show them in the app (read only).',current_step:'READ_BALANCE'},{cache:false}));
     let p=r.payload;if(typeof p==='string'){try{p=JSON.parse(p)}catch(e){}}
     const find=(x,d=0)=>{if(!x||typeof x!=='object'||d>12)return null;if(Array.isArray(x.accounts))return x.accounts;for(const v of Object.values(x)){const h=find(v,d+1);if(h)return h}return null};
     const ac=find(p);if(!ac)throw{code:'no_data'};
@@ -368,14 +369,14 @@ async function liveMarket(force){if(lmBusy)return;
   if(!need.length)return;lmBusy=true;let mcp;
   try{mcp=await claude.use('mcp');if(!mcp){lmErr='unavailable';return}
     // 1) one small request: current price and 24h change for every coin we need
-    const r1=await mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:[{tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_LIST',arguments:{product_ids:need.map(c=>c+'-USD').join(','),product_type:'SPOT'}}],sync_response_to_workbench:false,thought:'Read coin prices from Coinbase to show them in Nexus (read only).',current_step:'READ_PRICES'},{cache:false});
+    const r1=await tmo(mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:[{tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_LIST',arguments:{product_ids:need.map(c=>c+'-USD').join(','),product_type:'SPOT'}}],sync_response_to_workbench:false,thought:'Read coin prices from Coinbase to show them in Nexus (read only).',current_step:'READ_PRICES'},{cache:false}));
     const prods=findKey(mcpData(r1),'products')||[];const got={};
     for(const p of prods){const c=String(p.base_currency_id||p.product_id||'').split('-')[0];if(!need.includes(c)||!(+p.price>0))continue;
       const old=LM.coins[c]||MK.coins?.[c]||{};got[c]={...old,price:+p.price,chg24:(+p.price_percentage_change_24h||0)/100,chg7d:old.chg7d??null}}
     if(!Object.keys(got).length)throw{code:'no_prices'};
     LM={t:Date.now(),coins:{...LM.coins,...got}};LS.set('nexus-lm',LM);lmErr=null;mergeLM();render();
     // 2) charts (nice to have): last ~60 hourly prices per coin
-    try{const r2=await mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:need.map(c=>({tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_CANDLES',arguments:{product_id:c+'-USD',granularity:'1h'}})),sync_response_to_workbench:false,thought:'Read recent coin prices from Coinbase to draw charts in Nexus (read only).',current_step:'READ_CHARTS'},{cache:false});
+    try{const r2=await tmo(mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:need.map(c=>({tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_CANDLES',arguments:{product_id:c+'-USD',granularity:'1h'}})),sync_response_to_workbench:false,thought:'Read recent coin prices from Coinbase to draw charts in Nexus (read only).',current_step:'READ_CHARTS'},{cache:false}));
       const res=findKey(mcpData(r2),'results')||[];
       res.forEach((x,i)=>{const c=need[x.index??i],arr=findKey(x,'candles');if(!c||!arr||arr.length<20)return;
         const k=arr.map(b=>[+b.start,+b.close]).filter(b=>isFinite(b[1])&&b[1]>0).sort((a,b)=>a[0]-b[0]);if(k.length<20)return;
@@ -453,7 +454,7 @@ function rHome(){
   const shown=allCoins?COINS:COINS.slice(0,TOP);
   $('tiles').innerHTML=shown.map(c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?.spark?.length>1?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`}).join('')+`<button class="lbtn" id="moreCoins" style="grid-column:1/-1">${allCoins?'Show fewer coins':'Show all '+COINS.length+' coins'}</button>`;
   $('moreCoins').onclick=()=>{allCoins=!allCoins;rHome()};
-  const miss=COINS.filter(c=>!MK.coins?.[c]).length,why={approval_required:'Allow Nexus to use Composio when Claude asks, then tap ↻.',needs_reauth:'Reconnect Composio in Claude Settings → Connectors, then tap ↻.',server_not_connected:'Connect Composio in Claude Settings → Connectors, then tap ↻.',not_granted:'Allow Nexus to use Composio when Claude asks, then tap ↻.',unavailable:'This Claude app can\'t load live prices. Try claude.ai in a browser.'}[lmErr];
+  const miss=COINS.filter(c=>!MK.coins?.[c]).length,why={approval_required:'Allow Nexus to use Composio when Claude asks, then tap ↻.',needs_reauth:'Reconnect Composio in Claude Settings → Connectors, then tap ↻.',server_not_connected:'Connect Composio in Claude Settings → Connectors, then tap ↻.',not_granted:'Allow Nexus to use Composio when Claude asks, then tap ↻.',unavailable:'This Claude app can\'t load live prices. The bot fills them in every hour.',timeout:'Coinbase didn\'t answer in time here. The bot fills them in every hour, or tap ↻.'}[lmErr];
   if(miss&&lmErr){$('pricesNote').textContent=`${miss} coin${miss>1?'s':''} couldn't load. ${why||'Coinbase didn\'t answer ('+lmErr+'). Tap ↻ to try again.'}`;return}
   $('pricesNote').textContent=MK.updated?`Prices from Coinbase, updated ${ago(MK.updated)}. The bot checks again in about ${nextIn()} minutes.`:'Prices appear after the bot\'s first check.'}
 function botCard(run,wait){
