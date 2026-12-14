@@ -203,6 +203,11 @@ a.li:hover{background:var(--s2)}.li .k{font-weight:700;font-size:17px}.li .d{fon
 .pad button{width:78px;height:78px;border-radius:50%;font:600 30px 'Sora',sans-serif;padding:0;min-height:0}
 .pad .nb{background:transparent;border-color:transparent;font-size:24px}
 .lk-foot{margin-top:auto;padding-top:26px;display:grid;gap:8px;justify-items:center}
+.cbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.cbtns .lbtn{width:100%;min-height:54px;font-size:17px;padding:0 10px;white-space:nowrap}
+.wsteps{list-style:none;padding:0;margin:18px 0;counter-reset:w}
+.wsteps li{counter-increment:w;display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:start;padding:12px 0;border-bottom:1px solid var(--line);font-size:17px}.wsteps li:last-child{border-bottom:0}
+.wsteps li::before{content:counter(w);width:32px;height:32px;border-radius:50%;background:var(--emd);color:var(--em2);display:grid;place-items:center;font:700 15px 'Sora',sans-serif}
+.wsteps small{display:block;color:var(--mute);font-size:14px;margin-top:2px}
 .toast{position:fixed;left:50%;bottom:calc(100px + env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;z-index:50;background:var(--s3);border:1px solid var(--line);padding:12px 18px;border-radius:14px;font-weight:700;transition:.2s;pointer-events:none;width:max-content;max-width:90vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 </style>
@@ -222,7 +227,7 @@ a.li:hover{background:var(--s2)}.li .k{font-weight:700;font-size:17px}.li .d{fon
     <div class="num" id="cash">—</div>
     <div class="small" id="cashSub">Checking your Coinbase account…</div>
     <div class="intr" id="intr"></div>
-    <div class="row"><a class="lbtn" href="https://www.coinbase.com/">＋ Add money</a></div>
+    <div class="cbtns"><a class="lbtn" href="https://www.coinbase.com/">＋ Add money</a><button class="lbtn" id="wdBtn" type="button">↑ Withdraw</button></div>
   </div>
   <div id="alerts"></div>
   <div id="homeTrades"></div>
@@ -392,6 +397,7 @@ document.addEventListener('click',e=>{
   const cn=e.target.closest('[data-cancel]');if(cn){S.orders=S.orders.filter(o=>o.id!==cn.dataset.cancel);save();toast('Canceled. Nothing was bought.');render(true);return}
   const q=e.target.closest('[data-q]');if(q)ask(q.dataset.q)});
 $('askAI').onclick=()=>aiPickFlow();
+$('wdBtn').onclick=()=>{F={step:'wd'};openSheet();rFlow()};
 
 /* ================= trade flow (one screen) ================= */
 let F=null;
@@ -411,6 +417,7 @@ const amtOk=()=>{const a=+F.amt||0;return a>=1&&!(cashKnown()&&a>cashOf(S.set.qu
 function rFlow(){
   if(!F)return;const body=$('shBody');$('shDots').innerHTML='';
   if(F.step==='pick'){body.innerHTML=rPick();return}
+  if(F.step==='wd'){body.innerHTML=rWithdraw();return}
   const c=F.coin,m=MK.coins?.[c],p=m?.price,name=coinName(c);
   const head=`<div class="fh">${coinIco(c,56)}<div><div class="small" style="font-weight:700">Buy</div><h2>${esc(name)}</h2><div class="small">${p?px(p)+' each · <span class="'+(m.chg24>=0?'up':'down')+'">'+today(m)+'</span>':''}</div></div></div>`;
   if(!p){body.innerHTML=head+`<p class="q">Prices are still loading</p><p class="small">The bot checks prices every hour. Try again in about ${nextIn()} minutes.</p><button class="big ghost" data-act="close">OK</button>`;return}
@@ -446,6 +453,19 @@ function rPlan(){const el=$('fPlan');if(!F||!el)return;const p=price(F.coin),a=+
    <button class="big go" data-act="place" ${!amtOk()||!pl?'disabled':''}>Let the bot trade</button>
    <p class="small center" style="margin:12px 0 0">The bot buys within about ${nextIn()} minutes, then Coinbase sells for you automatically. Amounts are before fees. Crypto can drop fast, so only use money you can spare.</p>`;
   el.innerHTML=h}
+function rWithdraw(){const q=S.set.quote,c=cashKnown()?cashOf(q):null,open=robotX().length+myItems().filter(i=>i.k==='live'&&xState(i.x).run).length;
+  return`<h2 style="font-size:28px">Withdraw to your bank</h2>
+   <p class="small" style="font-size:16px;margin:8px 0 0">Your money is in your own Coinbase account. Only you can move it out, on Coinbase.</p>
+   ${c!=null?`<div class="plan" style="margin-top:16px"><div class="pr"><span class="k">Cash you can withdraw</span><b>${usd(c)}</b></div></div>`:''}
+   ${open?`<div class="alert" style="margin-top:12px">${warnI}<div><b>${open} trade${open>1?'s are':' is'} still running</b><span class="small">That money is in coins, not cash. It comes back as cash when Coinbase sells at the goal or the stop.</span></div></div>`:''}
+   <ol class="wsteps">
+    <li><span>Tap <b>Open Coinbase</b> below<small>Log in if it asks you to.</small></span></li>
+    <li><span>Tap <b>Withdraw cash</b><small>On the website it's on the Home page. In the app: tap Transfer, then Withdraw cash.</small></span></li>
+    <li><span>Pick your bank and type the amount<small>Then tap Preview, then Withdraw now.</small></span></li>
+    <li><span>Wait for it to arrive<small>Usually 1 to 5 business days. A fast option may cost a small fee.</small></span></li>
+   </ol>
+   <a class="big go" href="${CB}" target="_blank" rel="noopener">Open Coinbase</a>
+   <button class="big ghost" data-act="close" style="margin-top:10px">Not now</button>`}
 function rPick(){
   if(F.busy)return`<div class="center"><div class="spin"></div><p class="q" style="margin-top:0">AI is looking at today's prices…</p><p class="small">This takes a few seconds.</p></div>`;
   if(!F.pick)return`<p class="q">No prices yet</p><p class="small">AI needs the latest Coinbase prices. They arrive with the bot's next check, in about ${nextIn()} minutes.</p><button class="big ghost" data-act="close">OK</button>`;
