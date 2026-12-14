@@ -298,8 +298,8 @@ const nextRunAt=()=>{const d=new Date();d.setUTCMinutes(5,0,0);let t=d.getTime()
 const nextIn=()=>Math.max(1,Math.round((nextRunAt()-Date.now())/60000));
 const clock=t=>new Date(t).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
 const half=v=>Math.round(v*2)/2,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
-const COINS=['BTC','ETH','SOL','XRP','DOGE','ADA','AVAX','LINK'];
-const CN={BTC:['Bitcoin','#f7931a'],ETH:['Ethereum','#627eea'],SOL:['Solana','#9945ff'],XRP:['XRP','#3b4a54'],DOGE:['Dogecoin','#c2a633'],ADA:['Cardano','#1f4bd8'],AVAX:['Avalanche','#e84142'],LINK:['Chainlink','#2a5ada']};
+const COINS=['BTC','ETH','SOL','XRP','DOGE','ADA','AVAX','LINK','LTC','BCH','DOT','XLM','HBAR','NEAR','ATOM','SHIB','PEPE'];const TOP=8;let allCoins=false;
+const CN={BTC:['Bitcoin','#f7931a'],ETH:['Ethereum','#627eea'],SOL:['Solana','#9945ff'],XRP:['XRP','#3b4a54'],DOGE:['Dogecoin','#c2a633'],ADA:['Cardano','#1f4bd8'],AVAX:['Avalanche','#e84142'],LINK:['Chainlink','#2a5ada'],LTC:['Litecoin','#345d9d'],BCH:['Bitcoin Cash','#0ac18e'],DOT:['Polkadot','#e6007a'],XLM:['Stellar','#14b6e7'],HBAR:['Hedera','#4a4a4a'],NEAR:['NEAR','#00c08b'],ATOM:['Cosmos','#2e3148'],SHIB:['Shiba Inu','#e42d04'],PEPE:['Pepe','#3d8f2f']};
 const coinName=c=>CN[c]?.[0]||c;
 const coinIco=(c,s=40)=>`<span class="coin" style="width:${s}px;height:${s}px;font-size:${Math.round(s/3.3)}px;background:${CN[c]?.[1]||'#333'}">${esc(String(c).slice(0,4))}</span>`;
 const CONFIRM='i understand i can lose real money';
@@ -418,7 +418,9 @@ function rHome(){
   if(offline())al.push(`<div class="alert">${warnI}<div><b>The bot hasn't checked in for ${esc(ago(ST.updated).replace(' ago',''))}</b><span class="small">Open the "Nexus trading bot (hourly)" scheduled task in Claude and check it's turned on.</span></div></div>`);
   $('alerts').innerHTML=al.join('');
   $('botCard').innerHTML=botCard(run,wait);
-  $('tiles').innerHTML=COINS.map(c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`}).join('');
+  const shown=allCoins?COINS:COINS.slice(0,TOP);
+  $('tiles').innerHTML=shown.map(c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`}).join('')+`<button class="lbtn" id="moreCoins" style="grid-column:1/-1">${allCoins?'Show fewer coins':'Show all '+COINS.length+' coins'}</button>`;
+  $('moreCoins').onclick=()=>{allCoins=!allCoins;rHome()};
   $('pricesNote').textContent=MK.updated?`Prices from Coinbase, updated ${ago(MK.updated)}. The bot checks again in about ${nextIn()} minutes.`:'Prices appear after the bot\'s first check.'}
 function botCard(run,wait){
   if(!ST)return'';
@@ -426,14 +428,13 @@ function botCard(run,wait){
   const now=[];
   const row=(ic,t,d)=>`<div class="bc-now"><span class="ic">${ic}</span><div><b>${t}</b>${d?`<p>${d}</p>`:''}</div></div>`;
   if(offline())now.push(row('⏸️','The bot is not checking in',`Last check was ${esc(ago(ST.updated))}. It won't buy or sell until it runs again.`));
-  if(S.killed)now.push(row('🛑','Emergency stop is on','The bot won\'t buy anything new. Turn it off in <a href="#me">Me</a> when you\'re ready.'));
+  if(S.killed)now.push(row('🛑','Emergency stop is on','Robots won\'t buy anything. Trades you pick yourself still go through. Change it in <a href="#me">Me</a>.'));
   else if(S.paused)now.push(row('⏸️','Robots are paused','They keep what they bought, but won\'t buy more.'));
   if(wait.length){const amt=wait.reduce((a,i)=>a+i.o.amount,0);
     if(usdCash!=null&&usdCash<amt)now.push(row('💷',`Can't buy yet: no ${esc(FIATN[q]||q)}`,`You have ${wait.length} trade${wait.length>1?'s':''} waiting (${usd(amt)}), but your cash is ${money(mf.val,mf.cur)}. The bot only buys with ${esc(q)}, so it will skip ${wait.length>1?'them':'it'}. Change some to ${esc(q)} on Coinbase.`));
-    else if(!S.killed)now.push(row('🛒',`Buying ${wait.map(i=>esc(coinName(i.o.coin))).join(', ')} next`,`${usd(amt)} at the next check, around ${clock(nextRunAt())}.`))}
+    else now.push(row('🛒',`Buying ${wait.map(i=>esc(coinName(i.o.coin))).join(', ')} next`,`${usd(amt)} at the next check, around ${clock(nextRunAt())}.`))}
   if(run.length)now.push(row('👀',`Watching ${run.length} trade${run.length>1?'s':''}`,'It sells by itself when a coin hits your profit goal, or at your stop if the price falls.'));
-  if(!wait.length&&!run.length&&!S.killed&&!offline())now.push(row('😴','Waiting for you','Tap a coin below and press "Let the bot trade". Until then it only checks prices.'));
-  else if(!wait.length&&!run.length&&S.killed)now.push(row('🪙','No trades picked','Nothing is waiting to be bought.'));
+  if(!wait.length&&!run.length&&!offline())now.push(row('😴','Waiting for you','Tap a coin below and press "Let the bot trade". Until then it only checks prices.'));
   const recent=[...(ST.feed||[]).slice(0,3).map(p=>({t:p.t,title:p.title,body:p.body})),...(ST.log||[]).slice(0,1).map(l=>({t:ST.updated,title:'Last check',body:l}))].slice(0,3);
   return`<div class="sec-h h2"><span>What the bot is doing</span>${(ST.feed||[]).length?'<a href="#mine" style="font-size:16px">History ›</a>':''}</div>
   <div class="card"><div class="bc-h"><b><span class="dot ${st==='on'?'':'w'}"></span>${esc(txt)}</b></div>
