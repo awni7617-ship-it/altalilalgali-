@@ -81,6 +81,9 @@ nav a.cur{color:var(--em2)}
 .tile .nm{font:700 18px 'Sora',sans-serif;margin-top:8px}.tile .p{font-size:16px}.tile .c{font-size:14px;font-weight:700}
 .tile .spk{width:100%;height:36px;display:block;margin:6px 0 4px}
 .tile .buy{margin-top:4px;color:var(--em2);font-weight:700}
+.tile .got{font-size:13px;color:var(--mut,#9aa)}
+.cgrp+.cgrp{margin-top:18px}
+.cgrp .gh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 0 10px}
 .tile .hot{font-size:12px;font-weight:800;color:var(--warn);background:#3a2c0c;border-radius:99px;padding:3px 8px;margin-top:2px}
 .sorts{display:flex;gap:8px;overflow-x:auto;margin:0 -18px 14px;padding:0 18px;scrollbar-width:none}.sorts::-webkit-scrollbar{display:none}
 .sorts button{flex:none;min-height:0;height:38px;padding:0 14px;border-radius:99px;background:var(--s2);border:1px solid var(--line);color:var(--ink);font-weight:700;font-size:14px;white-space:nowrap}
@@ -238,6 +241,7 @@ a.li:hover{background:var(--s2)}.li .k{font-weight:700;font-size:17px}.li .d{fon
   <div id="alerts"></div>
   <div id="botCard"></div>
   <div id="homeTrades"></div>
+  <div id="canTrade"></div>
   <button class="askai" id="askAI"><span class="orb">✦</span><span><b>Not sure? Ask AI what to buy</b><small>It looks at today's prices and picks one coin for you</small></span><span class="arr">›</span></button>
   <div id="upToday"></div>
   <h2 class="h2">Or tap a coin to buy</h2>
@@ -310,7 +314,7 @@ const QFALL={GBP:['BTC','ETH','SOL','ADA']};
 const qCoins=()=>USDLIKE(S.set.quote)?null:(MK.quoteCoins?.length&&MK.fx?.[S.set.quote]!=null?MK.quoteCoins:QFALL[S.set.quote]||null);
 const canBuy=c=>{const l=qCoins();return!l||l.includes(c)};
 const fxOf=c=>USDLIKE(c)?1:(MK.fx?.[c]??null);
-const pxQ=v=>{const q=S.set.quote,fx=fxOf(q);return fx==null||USDLIKE(q)?px(v):pq(v*fx,q)};
+const pxQ=v=>{const q=S.set.quote,fx=fxOf(q);if(fx==null||USDLIKE(q))return px(v);const x=v*fx;return pq(x>=1000?Math.round(x):x,q)};
 const pq=(v,c)=>USDLIKE(c)?px(v):px(v).replace('$',QS(c));
 const coinsAll=()=>[...COINS,...(MK.movers||[]).filter(c=>!COINS.includes(c)&&MK.coins?.[c])];
 const SORTS=[['pop','Popular'],['up','📈 Up the most'],['down','📉 Down the most'],['hi','Highest price'],['lo','Lowest price']];
@@ -347,6 +351,22 @@ const niceLog=l=>{l=String(l||'');if(/^(\S+ data|coin scan|\S+ markets|balances)
   const m=l.match(/^(.*?(?:order failed|failed))\s*:/i);if(m)return m[1];return /MCP|error|request id|Traceback/i.test(l)?null:l};
 const niceBody=b=>{b=String(b||'');if(!/MCP tool error|request id|Traceback/i.test(b))return b;
   const r=b.replace(/\s*\(request id[^)]*\)?/gi,'').replace(/^.*?failed:\s*/i,'').replace(/MCP tool error:?\s*/gi,'').trim();return r?'Coinbase said no: '+r:'Coinbase said no. Nothing was spent.'};
+/* "What you can buy with your money": coins each cash balance can buy */
+const coinsFor=cur=>{const have=coinsAll().filter(c=>MK.coins?.[c]);if(USDLIKE(cur))return have;
+  const l=(S.set.quote===cur&&MK.quoteCoins?.length?MK.quoteCoins:QFALL[cur])||[];return have.filter(c=>l.includes(c))};
+const pIn=(v,cur)=>{const fx=fxOf(cur);if(fx==null)return px(v);const x=v*fx;return pq(x>=1000?Math.round(x):x,cur)};
+const gets=(amt,c,cur)=>{const m=MK.coins?.[c],fx=fxOf(cur);if(!m||fx==null||!(amt>0))return'';const q=amt/(m.price*fx);
+  return`${FIAT[cur]||''}${amt>=100?Math.floor(amt):amt.toFixed(2)} gets about ${q>=100?Math.round(q).toLocaleString('en-US'):q>=1?q.toFixed(2):q.toPrecision(2)} ${esc(c)}`};
+function canTradeHTML(){if(!Object.keys(MK.coins||{}).length||!cashKnown())return'';
+  const f=fiatList().filter(b=>+b.val>=1);
+  if(!f.length)return`<h2 class="h2">💷 What you can buy</h2><p class="small">You don't have cash on Coinbase yet. <a href="https://www.coinbase.com/">Add money</a> and this shows what it can buy.</p>`;
+  const grp=b=>{const cur=b.cur,list=coinsFor(cur),top=list.slice(0,USDLIKE(cur)?6:8),more=list.length-top.length,on=S.set.quote===cur;
+    const t=c=>{const m=MK.coins[c];return`<button class="tile" data-buyq="${esc(cur)}" data-coin="${esc(c)}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${pIn(m.price,cur)}</span><span class="c ${m.chg24>=0?'up':'down'}">${today(m)}</span><span class="got">${gets(+b.val,c,cur)}</span><span class="buy">Buy ›</span></button>`};
+    return`<div class="cgrp"><div class="gh"><b>With your ${money(b.val,cur)}</b><span class="small">${list.length} coin${list.length===1?'':'s'}${on?' · paying with this':''}</span></div>
+    ${list.length?`<div class="tiles">${top.map(t).join('')}</div>${more>0?`<p class="small" style="margin-top:8px">and ${more} more in the list below.</p>`:''}`:'<p class="small">No coins found for this currency yet.</p>'}</div>`};
+  const usdLike=f.some(b=>USDLIKE(b.cur)),dOnly=coinsAll().filter(c=>MK.coins?.[c]&&!f.some(b=>coinsFor(b.cur).includes(c)));
+  return`<h2 class="h2">💷 What you can buy with your money</h2>${f.map(grp).join('')}
+  ${!usdLike&&dOnly.length?`<p class="small" style="margin-top:12px">${dOnly.length} other coins (like ${dOnly.slice(0,3).map(c=>esc(coinName(c))).join(', ')}) can only be bought with US dollars or USDC. You don't have any right now.</p>`:''}`}
 const blocked=()=>(ST?.log||[]).some(l=>/Enhanced Controls/i.test(l));
 const offline=()=>ST&&Date.now()-ST.updated>2.5*3600e3;
 let LB=null;
@@ -474,6 +494,7 @@ function rHome(){
   const tile=c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?.chg24>.2?'<span class="hot">Big jump · risky</span>':''}${!canBuy(c)?'<span class="small">$ only</span>':''}${m?.spark?.length>1?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`};
   const ups=coinsAll().filter(c=>MK.coins?.[c]?.chg24>0).sort((a,b)=>MK.coins[b].chg24-MK.coins[a].chg24).slice(0,6);
   $('upToday').innerHTML=Object.keys(MK.coins||{}).length?`<h2 class="h2">📈 Going up today</h2>${ups.length?`<div class="tiles">${ups.map(tile).join('')}</div><p class="small" style="margin-top:10px">Coins that rose most in the last 24 hours. Going up today doesn't mean they keep going up.</p>`:'<p class="small">No coins are up today. Prices change all the time, so check back later.</p>'}`:'';
+  $('canTrade').innerHTML=canTradeHTML();
   $('sorts').innerHTML=SORTS.map(([k,l])=>`<button data-csort="${k}" class="${coinSort===k?'cur':''}">${l}</button>`).join('');
   const all=coinsAll(),val=c=>MK.coins?.[c],srt={up:(a,b)=>(val(b)?.chg24??-9)-(val(a)?.chg24??-9),down:(a,b)=>(val(a)?.chg24??9)-(val(b)?.chg24??9),hi:(a,b)=>(val(b)?.price??-1)-(val(a)?.price??-1),lo:(a,b)=>(val(a)?.price??1e18)-(val(b)?.price??1e18)}[coinSort];
   const list=srt?[...all].sort(srt):all,shown=allCoins?list:list.slice(0,TOP);
@@ -503,6 +524,9 @@ function botCard(run,wait){
   ${now.join('')}
   ${recent.length?`<div class="bc-now" style="display:block"><span class="small" style="text-transform:uppercase;letter-spacing:.06em">Latest</span>${recent.map(p=>`<div style="margin-top:8px"><b style="font-size:15px">${esc(p.title)}</b><p>${esc(niceBody(p.body))}</p><span class="small">${tm(p.t)}</span></div>`).join('')}</div>`:''}</div>`}
 document.addEventListener('click',e=>{
+  const bq=e.target.closest('[data-buyq]');if(bq){const cur=bq.dataset.buyq,c=bq.dataset.coin;
+    if(S.set.quote===cur){startFlow(c);return}
+    requireLive(()=>{S.set.quote=cur;save();toast(`Paying with ${FIATN[cur]||cur} now.`);render(true);startFlow(c)});return}
   const b=e.target.closest('[data-buy]');if(b){startFlow(b.dataset.buy);return}
   const pqb=e.target.closest('[data-payq]');if(pqb){requireLive(()=>{S.set.quote=pqb.dataset.payq;save();toast(`Done. The bot now buys with ${FIATN[S.set.quote]}.`);render(true)});return}
   const cn=e.target.closest('[data-cancel]');if(cn){S.orders=S.orders.filter(o=>o.id!==cn.dataset.cancel);save();toast('Canceled. Nothing was bought.');render(true);return}
@@ -535,7 +559,7 @@ function rFlow(){
   if(F.step==='pick'){body.innerHTML=rPick();return}
   if(F.step==='wd'){body.innerHTML=rWithdraw();return}
   const c=F.coin,m=MK.coins?.[c],p=m?.price,name=coinName(c);
-  const head=`<div class="fh">${coinIco(c,56)}<div><div class="small" style="font-weight:700">Buy</div><h2>${esc(name)}</h2><div class="small">${p?px(p)+' each · <span class="'+(m.chg24>=0?'up':'down')+'">'+today(m)+'</span>':''}</div></div></div>`;
+  const head=`<div class="fh">${coinIco(c,56)}<div><div class="small" style="font-weight:700">Buy</div><h2>${esc(name)}</h2><div class="small">${p?pxQ(p)+' each · <span class="'+(m.chg24>=0?'up':'down')+'">'+today(m)+'</span>':''}</div></div></div>`;
   if(!p){body.innerHTML=head+`<p class="q">Prices are still loading</p><p class="small">The bot checks prices every hour. Try again in about ${nextIn()} minutes.</p><button class="big ghost" data-act="close">OK</button>`;return}
   if(F.step==='done'){const o=F.placed;confetti();try{navigator.vibrate?.(40)}catch(e){}
     body.innerHTML=`<div class="done"><div class="check"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h2>All set!</h2>
