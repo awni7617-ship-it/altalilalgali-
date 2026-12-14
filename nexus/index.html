@@ -351,6 +351,27 @@ async function liveBalance(){if(lbBusy)return;lbBusy=true;
   catch(e){lbErr=e?.code||'error'}
   finally{lbBusy=false;render()}}
 let lbErr=null;
+/* live prices straight from Coinbase (read only) for coins the bot hasn't priced yet, or when its prices are old */
+let LM={t:0,coins:{}},lmBusy=false;
+function mergeLM(){if(!LM?.coins)return;MK.coins=MK.coins||{};for(const[c,m]of Object.entries(LM.coins)){if(!MK.coins[c]||LM.t>(MK.updated||0)+20*60e3)MK.coins[c]=m}if(!MK.updated&&LM.t)MK.updated=LM.t}
+function lmFacts(k){const cl=k.map(b=>b[1]),n=cl.length-1,c=cl[n];
+  const ema=p=>{let e=cl.slice(0,p).reduce((a,b)=>a+b,0)/p;for(let i=p;i<cl.length;i++)e+=(2/(p+1))*(cl[i]-e);return e};
+  let g=0,l=0;for(let i=1;i<=14&&i<=n;i++){const d=cl[i]-cl[i-1];d>0?g+=d:l-=d}g/=14;l/=14;
+  for(let i=15;i<=n;i++){const d=cl[i]-cl[i-1];g=(g*13+Math.max(d,0))/14;l=(l*13+Math.max(-d,0))/14}
+  return{price:c,chg24:c/cl[Math.max(0,n-24)]-1,chg7d:c/cl[Math.max(0,n-168)]-1,rsi:+(l?100-100/(1+g/l):100).toFixed(1),trend:cl.length>=50&&ema(20)>ema(50)?'up':'down',spark:cl.slice(-48).map(v=>+v.toPrecision(5))}}
+async function liveMarket(force){if(lmBusy)return;
+  const stale=!MK.updated||Date.now()-MK.updated>75*60e3;
+  const need=COINS.filter(c=>stale||force||!MK.coins?.[c]).filter(c=>force||!LM.coins[c]||Date.now()-LM.t>10*60e3);
+  if(!need.length)return;lmBusy=true;
+  try{const mcp=await claude.use('mcp');if(!mcp)return;
+    const r=await mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:need.map(c=>({tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_CANDLES',arguments:{product_id:c+'-USD',granularity:'1h',limit:200}})),sync_response_to_workbench:false,thought:'Read coin prices from Coinbase to show them in Nexus (read only).',current_step:'READ_PRICES'},{cache:false});
+    let p=r.payload;if(typeof p==='string'){try{p=JSON.parse(p)}catch(e){}}
+    const res=p?.data?.results||p?.results||[];const got={};
+    res.forEach((x,i)=>{const c=need[x.index??i],arr=x?.response?.data?.candles;if(!c||!Array.isArray(arr)||arr.length<30)return;
+      const k=arr.map(b=>[+b.start,+b.close]).filter(b=>isFinite(b[1])&&b[1]>0).sort((a,b)=>a[0]-b[0]);if(k.length>=30)got[c]=lmFacts(k)});
+    if(Object.keys(got).length){LM={t:Date.now(),coins:{...LM.coins,...got}};LS.set('nexus-lm',LM);mergeLM();render()}}
+  catch(e){}
+  finally{lmBusy=false}}
 const price=c=>MK.coins?.[c]?.price;
 const activeBots=()=>Object.entries(S.bots).filter(([,b])=>b.active);
 const today=m=>m?`${m.chg24>=0?'Up':'Down'} ${Math.abs(m.chg24*100).toFixed(1)}% today`:'';
@@ -450,7 +471,7 @@ $('rfBtn').onclick=()=>{const b=$('rfBtn');if(b.classList.contains('spin'))retur
   try{if(!lk)sessionStorage.setItem(UNL,Date.now())}catch(e){}
   LS.set('nexus-cache',{MK,ST});
   setTimeout(()=>{try{location.reload()}catch(e){}},250);
-  setTimeout(()=>{liveBalance();render(true);b.classList.remove('spin');toast('Updated.')},2500)};
+  setTimeout(()=>{liveBalance();liveMarket(true);render(true);b.classList.remove('spin');toast('Updated.')},2500)};
 $('wdBtn').onclick=()=>{F={step:'wd'};openSheet();rFlow()};
 
 /* ================= trade flow (one screen) ================= */
@@ -774,7 +795,7 @@ function lockGate(){if(lk||!P)return;$('lock').classList.toggle('on',false);if(!
 
 /* ================= boot ================= */
 let rzT;addEventListener('resize',()=>{clearTimeout(rzT);rzT=setTimeout(()=>render(true),150)});
-{const c=LS.get('nexus-cache');if(c&&c.MK)MK=c.MK;if(c&&c.ST)ST=c.ST;LB=LS.get('nexus-lb')}
+{const c=LS.get('nexus-cache');if(c&&c.MK)MK=c.MK;if(c&&c.ST)ST=c.ST;LB=LS.get('nexus-lb');LM=LS.get('nexus-lm')||LM}
 route();
 let cacheT;const cacheIt=()=>{clearTimeout(cacheT);cacheT=setTimeout(()=>LS.set('nexus-cache',{MK,ST}),1500)};
 (async()=>{
@@ -787,13 +808,13 @@ let cacheT;const cacheIt=()=>{clearTimeout(cacheT);cacheT=setTimeout(()=>LS.set(
   const fail=e=>toast('Could not load your data: '+(e.message||e.code));
   db.doc('nexus/profile').onSnapshot(sn=>{if(sn.metadata?.fromCache&&!sn.exists)return;P=sn.exists?sn.data():null;if(P)$('onb').classList.remove('on');done('profile')},fail);
   db.doc('nexus/settings').onSnapshot(sn=>{if(sn.metadata?.fromCache&&!sn.exists)return;if(sn.exists&&!dirty&&!saving){const d=sn.data();S={...DEF,...d,set:{...DEF.set,...(d.set||{})},bots:JSON.parse(JSON.stringify(d.bots||{})),orders:[...(d.orders||[])]}}done('settings')},fail);
-  db.doc('nexus/market').onSnapshot(sn=>{if(sn.exists){MK=sn.data();cacheIt();render()}});
+  db.doc('nexus/market').onSnapshot(sn=>{if(sn.exists){MK=sn.data();mergeLM();cacheIt();render()}liveMarket()});
   db.doc('nexus/bots').onSnapshot(sn=>{if(sn.exists){BT=sn.data();render()}});
   db.doc('nexus/state').onSnapshot(sn=>{if(sn.exists){ST=sn.data();cacheIt();render()}});
-  getSample();liveBalance();
+  getSample();liveBalance();mergeLM();
 })();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(!LB||Date.now()-LB.t>60e3))liveBalance()});
-setInterval(()=>{if(document.visibilityState==='visible')liveBalance()},5*60e3);
+setInterval(()=>{if(document.visibilityState==='visible'){liveBalance();liveMarket()}},5*60e3);
 setInterval(()=>render(),60000);
 }
 </script>
