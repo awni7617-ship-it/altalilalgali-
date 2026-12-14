@@ -342,6 +342,11 @@ async function flush(){if(!db||!isOwner)return;if(saving){saveT=setTimeout(flush
 async function saveProfile(){if(!db||!isOwner)return;try{await db.doc('nexus/profile').set(P)}catch(e){toast('Could not save your profile: '+(e.message||e.code))}}
 let toastT;function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('on'),4500)}
 
+/* bot notes for people: hide behind-the-scenes data errors, cut raw error text */
+const niceLog=l=>{l=String(l||'');if(/^(\S+ data|coin scan|\S+ markets|balances):/i.test(l))return null;
+  const m=l.match(/^(.*?(?:order failed|failed))\s*:/i);if(m)return m[1];return /MCP|error|request id|Traceback/i.test(l)?null:l};
+const niceBody=b=>{b=String(b||'');if(!/MCP tool error|request id|Traceback/i.test(b))return b;
+  const r=b.replace(/\s*\(request id[^)]*\)?/gi,'').replace(/^.*?failed:\s*/i,'').replace(/MCP tool error:?\s*/gi,'').trim();return r?'Coinbase said no: '+r:'Coinbase said no. Nothing was spent.'};
 const blocked=()=>(ST?.log||[]).some(l=>/Enhanced Controls/i.test(l));
 const offline=()=>ST&&Date.now()-ST.updated>2.5*3600e3;
 let LB=null;
@@ -491,12 +496,12 @@ function botCard(run,wait){
     else now.push(row('🛒',`Buying ${wait.map(i=>esc(coinName(i.o.coin))).join(', ')} next`,`${usd(amt)} at the next check, around ${clock(nextRunAt())}.`))}
   if(run.length)now.push(row('👀',`Watching ${run.length} trade${run.length>1?'s':''}`,'It sells by itself when a coin hits your profit goal, or at your stop if the price falls.'));
   if(!wait.length&&!run.length&&!offline())now.push(row('😴','Waiting for you','Tap a coin below and press "Let the bot trade". Until then it only checks prices.')+(mf.cur==='GBP'&&mf.val>0&&q!=='GBP'&&cashOf(q)<1?`<div style="padding:0 16px 16px"><p class="small" style="margin:0 0 10px">Your cash is ${money(mf.val,'GBP')}. The bot buys with ${esc(FIATN[q]||q)}, so switch to pounds to use it (Bitcoin, Ethereum, Solana and Cardano).</p><button class="lbtn" data-payq="GBP" style="width:100%">Pay with £ instead</button></div>`:''));
-  const recent=[...(ST.feed||[]).slice(0,3).map(p=>({t:p.t,title:p.title,body:p.body})),...(ST.log||[]).slice(0,1).map(l=>({t:ST.updated,title:'Last check',body:l}))].slice(0,3);
+  const recent=[...(ST.feed||[]).slice(0,3).map(p=>({t:p.t,title:p.title,body:p.body})),...(ST.log||[]).map(niceLog).filter(Boolean).slice(0,1).map(l=>({t:ST.updated,title:'Last check',body:l}))].slice(0,3);
   return`<div class="sec-h h2"><span>What the bot is doing</span>${(ST.feed||[]).length?'<a href="#mine" style="font-size:16px">History ›</a>':''}</div>
   <div class="card"><div class="bc-h"><b><span class="dot ${st==='on'?'':'w'}"></span>${esc(txt)}</b></div>
   <div class="bc-t">Last check ${esc(ago(ST.updated))} (${clock(ST.updated)}) · next around ${clock(nextRunAt())}${MK.updated?' · prices '+esc(ago(MK.updated)):''}</div>
   ${now.join('')}
-  ${recent.length?`<div class="bc-now" style="display:block"><span class="small" style="text-transform:uppercase;letter-spacing:.06em">Latest</span>${recent.map(p=>`<div style="margin-top:8px"><b style="font-size:15px">${esc(p.title)}</b><p>${esc(p.body||'')}</p><span class="small">${tm(p.t)}</span></div>`).join('')}</div>`:''}</div>`}
+  ${recent.length?`<div class="bc-now" style="display:block"><span class="small" style="text-transform:uppercase;letter-spacing:.06em">Latest</span>${recent.map(p=>`<div style="margin-top:8px"><b style="font-size:15px">${esc(p.title)}</b><p>${esc(niceBody(p.body))}</p><span class="small">${tm(p.t)}</span></div>`).join('')}</div>`:''}</div>`}
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-buy]');if(b){startFlow(b.dataset.buy);return}
   const pqb=e.target.closest('[data-payq]');if(pqb){requireLive(()=>{S.set.quote=pqb.dataset.payq;save();toast(`Done. The bot now buys with ${FIATN[S.set.quote]}.`);render(true)});return}
@@ -650,7 +655,7 @@ function itemCard(i){const o=i.o,nm=coinName(o.coin),buy=o.side==='BUY';
   if(i.k==='wait')return`<div class="card tcard"><div class="tc-top">${coinIco(o.coin)}<div><div class="nm">${buy?'Buying':'Selling'} ${money(o.amount,o.cur||'USD')} of ${esc(nm)}</div><div class="small">The bot does it in about ${nextIn()} min${o.stopPct&&o.targetPct?` · goal +${o.targetPct}% · stop −${o.stopPct}%`:''}</div></div><span class="badge w">Waiting</span></div><button data-cancel="${esc(o.id)}" class="ghost" style="width:100%;margin-top:12px">Cancel</button></div>`;
   if(i.k==='live')return liveCard(i.x);
   if(i.k==='done')return simpleCard(o.coin,`${buy?'Bought':'Sold'} ${usd(i.tr.value)} of ${nm}`,`${tm(i.tr.t)} at ${px(i.tr.price)}`,['g','Done']);
-  if(i.k==='fail')return simpleCard(o.coin,`${usd(o.amount)} of ${nm} was not bought`,i.f.body,['r','Not placed']);
+  if(i.k==='fail')return simpleCard(o.coin,`${usd(o.amount)} of ${nm} was not bought`,niceBody(i.f.body),['r','Not placed']);
   return simpleCard(o.coin,`${buy?'Buying':'Selling'} ${usd(o.amount)} of ${nm}`,'Sent to Coinbase',['g','Sent'])}
 function rMine(){
   const cards=myItems().map(itemCard).join('');
@@ -658,7 +663,7 @@ function rMine(){
   const bp=robotX();
   $('robotList').innerHTML=bp.length?`<h2 class="h2">Robot trades</h2>`+bp.map(liveCard).join(''):'';
   const feed=(ST?.feed||[]).slice(0,8);
-  $('mineFeed').innerHTML=feed.length?`<h2 class="h2">What the bot did</h2><div class="card">`+feed.map(p=>`<div class="fi"><b>${esc(p.title)}</b><p>${esc(p.body)}</p><span class="small">${tm(p.t)}</span></div>`).join('')+'</div>':''}
+  $('mineFeed').innerHTML=feed.length?`<h2 class="h2">What the bot did</h2><div class="card">`+feed.map(p=>`<div class="fi"><b>${esc(p.title)}</b><p>${esc(niceBody(p.body))}</p><span class="small">${tm(p.t)}</span></div>`).join('')+'</div>':''}
 
 /* ================= me ================= */
 function rMe(full){
