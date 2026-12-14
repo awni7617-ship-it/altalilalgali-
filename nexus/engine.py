@@ -116,7 +116,7 @@ def candles(coin, pages=1):
     for _ in range(pages):
         start = end - 3600 * 299
         r = tool('COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_CANDLES', {
-            'product_id': coin + '-USD', 'granularity': '1h', 'limit': 300,
+            'product_id': coin + '-USD', 'product_type': 'SPOT', 'granularity': '1h', 'limit': 300,
             'start': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(start)),
             'end': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(end))})
         arr = find_list(r, lambda l: isinstance(l[0], dict) and 'close' in l[0]) or []

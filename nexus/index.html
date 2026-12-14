@@ -391,7 +391,7 @@ async function liveMarket(force){if(lmBusy)return;
     if(!Object.keys(got).length)throw{code:'no_prices'};
     LM={t:Date.now(),coins:{...LM.coins,...got}};LS.set('nexus-lm',LM);lmErr=null;mergeLM();render();
     // 2) charts (nice to have): last ~60 hourly prices per coin
-    try{const r2=await tmo(mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:need.map(c=>({tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_CANDLES',arguments:{product_id:c+'-USD',granularity:'1h'}})),sync_response_to_workbench:false,thought:'Read recent coin prices from Coinbase to draw charts in Nexus (read only).',current_step:'READ_CHARTS'},{cache:false}));
+    try{const r2=await tmo(mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:need.map(c=>({tool_slug:'COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_CANDLES',arguments:{product_id:c+'-USD',product_type:'SPOT',granularity:'1h'}})),sync_response_to_workbench:false,thought:'Read recent coin prices from Coinbase to draw charts in Nexus (read only).',current_step:'READ_CHARTS'},{cache:false}));
       const res=findKey(mcpData(r2),'results')||[];
       res.forEach((x,i)=>{const c=need[x.index??i],arr=findKey(x,'candles');if(!c||!arr||arr.length<20)return;
         const k=arr.map(b=>[+b.start,+b.close]).filter(b=>isFinite(b[1])&&b[1]>0).sort((a,b)=>a[0]-b[0]);if(k.length<20)return;
