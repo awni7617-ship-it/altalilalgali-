@@ -16,6 +16,34 @@ PINC = {'BTC': '0.01', 'ETH': '0.01', 'SOL': '0.01', 'XRP': '0.0001', 'DOGE': '0
 BINC = {'DOGE': '0.1', 'HBAR': '0.1', 'LINK': '0.01', 'NEAR': '0.001', 'ATOM': '0.01', 'SHIB': '1', 'PEPE': '1', 'XRP': '0.000001'}
 
 
+STABLE = {'USDT', 'USDC', 'DAI', 'PYUSD', 'EURC', 'USDS', 'GUSD', 'FDUSD', 'TUSD', 'PAX', 'USDP', 'USD1', 'RLUSD', 'GYEN', 'EUROC', 'WBTC', 'CBBTC', 'CBETH', 'WETH', 'STETH', 'MSOL', 'JITOSOL'}
+MOVERS_MAX, MOVERS_MIN_VOL = 8, 1_000_000
+
+
+def universe():
+    """All USD spot coins on Coinbase: learns each coin's price/size steps and picks today's biggest gainers
+    that trade at least $1M a day (no stablecoins or wrapped coins). Read only."""
+    r = tool('COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_LIST', {'symbol': 'USD', 'product_type': 'SPOT'})
+    prods = find_list(r, lambda l: isinstance(l[0], dict) and 'product_id' in l[0]) or []
+    up = []
+    for p in prods:
+        b = str(p.get('base_currency_id') or '').upper()
+        if p.get('quote_currency_id') != 'USD' or not re.fullmatch(r'[A-Z0-9]{1,10}', b):
+            continue
+        if p.get('price_increment'):
+            PINC[b] = str(p['price_increment'])
+        if p.get('base_increment'):
+            BINC[b] = str(p['base_increment'])
+        try:
+            px, ch, vol = float(p['price']), float(p.get('price_percentage_change_24h') or 0), float(p.get('volume_24h') or 0)
+        except Exception:
+            continue
+        if (p.get('status') == 'online' and not p.get('trading_disabled') and b not in STABLE and b not in COINS
+                and ch > 0 and px > 0 and px * vol >= MOVERS_MIN_VOL):
+            up.append((ch, b))
+    return [b for _, b in sorted(up, reverse=True)[:MOVERS_MAX]]
+
+
 def qprice(coin, v, up=False):
     from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
     inc = Decimal(PINC.get(coin) or ('0.01' if v >= 1 else '0.000001'))
@@ -203,7 +231,7 @@ def score(r):
 
 def facts(coin, k):
     x = ind(k); i = len(k) - 1; c = k[-1][4]
-    return {'coin': coin, 'name': NAMES[coin], 'price': c, 'chg24': c / k[max(0, i - 24)][4] - 1, 'chg7d': c / k[max(0, i - 168)][4] - 1,
+    return {'coin': coin, 'name': NAMES.get(coin, coin), 'price': c, 'chg24': c / k[max(0, i - 24)][4] - 1, 'chg7d': c / k[max(0, i - 168)][4] - 1,
             'rsi': round(x['rsi'][i], 1), 'trend': 'up' if x['e20'][i] > x['e50'][i] else 'down',
             'spark': [float('%.5g' % b[4]) for b in k[-48:]]}
 
@@ -287,11 +315,15 @@ def run(settings, prev=None, dry=False):
         st['feed'].insert(0, {'t': now, 'kind': kw.pop('kind', 'bot'), 'title': title, 'body': body, **kw}); st['feed'] = st['feed'][:30]
 
     # 1. market data
-    need = set(COINS)
-    for b in bots_cfg.values():
-        if b.get('active'):
-            need |= set(b.get('coins') or [])
-    need &= set(COINS)
+    try:
+        movers = universe()
+    except Exception as e:
+        movers = []; log.append(f'coin scan: {e}')
+    need = set(COINS) | set(movers)
+    for o in settings.get('orders') or []:
+        c = str(o.get('coin') or '')
+        if o.get('id') not in st['doneOrders'] and re.fullmatch(r'[A-Z0-9]{1,10}', c):
+            need.add(c)
     K = {}
     with ThreadPoolExecutor(8) as ex:
         futs = {c: ex.submit(candles, c, 2 if c in ('BTC', 'ETH', 'SOL') else 1) for c in need}
@@ -301,6 +333,7 @@ def run(settings, prev=None, dry=False):
             except Exception as e:
                 log.append(f'{c} data: {e}')
     market = {'updated': now, 'coins': {c: {kk: (float('%.6g' % vv) if isinstance(vv, float) else vv) for kk, vv in facts(c, k).items()} for c, k in K.items() if len(k) > 60}}
+    market['movers'] = [c for c in movers if c in market['coins']]
     price = {c: k[-1][4] for c, k in K.items() if k}
 
     # 2. scores
@@ -414,7 +447,7 @@ def run(settings, prev=None, dry=False):
         st['doneOrders'].append(o.get('id')); st['doneOrders'] = st['doneOrders'][-100:]
         c = o.get('coin'); px = price.get(c)
         if not px:
-            continue
+            post(f"Your {o.get('side', '').lower()} order for {c} was not placed", "Coinbase didn't send a price for this coin, so nothing was bought.", coin=c); continue
         why = None if (settings.get('confirmed') and str(settings.get('confirmText', '')).strip().lower() == CONFIRM) else 'real-money trading not confirmed'
         if not why and o.get('price') and abs(px / float(o['price']) - 1) > float(o.get('maxMove', 2)) / 100:
             why = f"price moved more than {o.get('maxMove', 2)}% since you asked ({float(o['price']):.6g} → {px:.6g})"

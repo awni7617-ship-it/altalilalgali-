@@ -81,6 +81,10 @@ nav a.cur{color:var(--em2)}
 .tile .nm{font:700 18px 'Sora',sans-serif;margin-top:8px}.tile .p{font-size:16px}.tile .c{font-size:14px;font-weight:700}
 .tile .spk{width:100%;height:36px;display:block;margin:6px 0 4px}
 .tile .buy{margin-top:4px;color:var(--em2);font-weight:700}
+.tile .hot{font-size:12px;font-weight:800;color:var(--warn);background:#3a2c0c;border-radius:99px;padding:3px 8px;margin-top:2px}
+.sorts{display:flex;gap:8px;overflow-x:auto;margin:0 -18px 14px;padding:0 18px;scrollbar-width:none}.sorts::-webkit-scrollbar{display:none}
+.sorts button{flex:none;min-height:0;height:38px;padding:0 14px;border-radius:99px;background:var(--s2);border:1px solid var(--line);color:var(--ink);font-weight:700;font-size:14px;white-space:nowrap}
+.sorts button.cur{background:var(--emd);border-color:var(--em);color:var(--em2)}
 .alert{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:18px;border:1px solid #5c4410;background:#231a07;margin-top:14px}
 .alert.red{border-color:#5a2028;background:#1f0b0e}
 .alert svg{width:24px;height:24px;flex:none;stroke:var(--warn);fill:none;stroke-width:2}.alert.red svg{stroke:var(--red)}
@@ -235,7 +239,9 @@ a.li:hover{background:var(--s2)}.li .k{font-weight:700;font-size:17px}.li .d{fon
   <div id="botCard"></div>
   <div id="homeTrades"></div>
   <button class="askai" id="askAI"><span class="orb">✦</span><span><b>Not sure? Ask AI what to buy</b><small>It looks at today's prices and picks one coin for you</small></span><span class="arr">›</span></button>
+  <div id="upToday"></div>
   <h2 class="h2">Or tap a coin to buy</h2>
+  <div class="sorts" id="sorts"></div>
   <div class="tiles" id="tiles"></div>
   <p class="small" id="pricesNote" style="margin-top:14px"></p>
 </div></section>
@@ -298,10 +304,12 @@ const nextRunAt=()=>{const d=new Date();d.setUTCMinutes(5,0,0);let t=d.getTime()
 const nextIn=()=>Math.max(1,Math.round((nextRunAt()-Date.now())/60000));
 const clock=t=>new Date(t).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
 const half=v=>Math.round(v*2)/2,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
-const COINS=['BTC','ETH','SOL','XRP','DOGE','ADA','AVAX','LINK','LTC','BCH','DOT','XLM','HBAR','NEAR','ATOM','SHIB','PEPE'];const TOP=8;let allCoins=false;
+const COINS=['BTC','ETH','SOL','XRP','DOGE','ADA','AVAX','LINK','LTC','BCH','DOT','XLM','HBAR','NEAR','ATOM','SHIB','PEPE'];const TOP=8;let allCoins=false,coinSort='pop';
+const coinsAll=()=>[...COINS,...(MK.movers||[]).filter(c=>!COINS.includes(c)&&MK.coins?.[c])];
+const SORTS=[['pop','Popular'],['up','📈 Up the most'],['down','📉 Down the most'],['hi','Highest price'],['lo','Lowest price']];
 const CN={BTC:['Bitcoin','#f7931a'],ETH:['Ethereum','#627eea'],SOL:['Solana','#9945ff'],XRP:['XRP','#3b4a54'],DOGE:['Dogecoin','#c2a633'],ADA:['Cardano','#1f4bd8'],AVAX:['Avalanche','#e84142'],LINK:['Chainlink','#2a5ada'],LTC:['Litecoin','#345d9d'],BCH:['Bitcoin Cash','#0ac18e'],DOT:['Polkadot','#e6007a'],XLM:['Stellar','#14b6e7'],HBAR:['Hedera','#4a4a4a'],NEAR:['NEAR','#00c08b'],ATOM:['Cosmos','#2e3148'],SHIB:['Shiba Inu','#e42d04'],PEPE:['Pepe','#3d8f2f']};
-const coinName=c=>CN[c]?.[0]||c;
-const coinIco=(c,s=40)=>`<span class="coin" style="width:${s}px;height:${s}px;font-size:${Math.round(s/3.3)}px;background:${CN[c]?.[1]||'#333'}">${esc(String(c).slice(0,4))}</span>`;
+const coinName=c=>CN[c]?.[0]||MK.coins?.[c]?.name||c;
+const coinIco=(c,s=40)=>`<span class="coin" style="width:${s}px;height:${s}px;font-size:${Math.round(s/3.3)}px;background:${CN[c]?.[1]||'hsl('+[...String(c)].reduce((a,ch)=>a*31+ch.charCodeAt(0),7)%360+' 45% 38%)'}">${esc(String(c).slice(0,4))}</span>`;
 const CONFIRM='i understand i can lose real money';
 const CB='https://www.coinbase.com/',COMPOSIO='https://dashboard.composio.dev/~/org/connect/settings';
 const ICON={trend:'<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>',dip:'<path d="M3 7l6 6 4-4 8 8"/><path d="M21 10v7h-7"/>',brk:'<path d="M4 20h16"/><path d="M7 16V9M12 16V5M17 16v-4"/>',band:'<path d="M3 12c3-6 6-6 9 0s6 6 9 0"/><path d="M3 6h18M3 18h18" opacity=".5"/>'};
@@ -451,9 +459,15 @@ function rHome(){
   if(offline())al.push(`<div class="alert">${warnI}<div><b>The bot hasn't checked in for ${esc(ago(ST.updated).replace(' ago',''))}</b><span class="small">Open the "Nexus trading bot (hourly)" scheduled task in Claude and check it's turned on.</span></div></div>`);
   $('alerts').innerHTML=al.join('');
   $('botCard').innerHTML=botCard(run,wait);
-  const shown=allCoins?COINS:COINS.slice(0,TOP);
-  $('tiles').innerHTML=shown.map(c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?.spark?.length>1?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`}).join('')+`<button class="lbtn" id="moreCoins" style="grid-column:1/-1">${allCoins?'Show fewer coins':'Show all '+COINS.length+' coins'}</button>`;
-  $('moreCoins').onclick=()=>{allCoins=!allCoins;rHome()};
+  const tile=c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?.chg24>.2?'<span class="hot">Big jump · risky</span>':''}${m?.spark?.length>1?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`};
+  const ups=coinsAll().filter(c=>MK.coins?.[c]?.chg24>0).sort((a,b)=>MK.coins[b].chg24-MK.coins[a].chg24).slice(0,6);
+  $('upToday').innerHTML=Object.keys(MK.coins||{}).length?`<h2 class="h2">📈 Going up today</h2>${ups.length?`<div class="tiles">${ups.map(tile).join('')}</div><p class="small" style="margin-top:10px">Coins that rose most in the last 24 hours. Going up today doesn't mean they keep going up.</p>`:'<p class="small">No coins are up today. Prices change all the time, so check back later.</p>'}`:'';
+  $('sorts').innerHTML=SORTS.map(([k,l])=>`<button data-csort="${k}" class="${coinSort===k?'cur':''}">${l}</button>`).join('');
+  const all=coinsAll(),val=c=>MK.coins?.[c],srt={up:(a,b)=>(val(b)?.chg24??-9)-(val(a)?.chg24??-9),down:(a,b)=>(val(a)?.chg24??9)-(val(b)?.chg24??9),hi:(a,b)=>(val(b)?.price??-1)-(val(a)?.price??-1),lo:(a,b)=>(val(a)?.price??1e18)-(val(b)?.price??1e18)}[coinSort];
+  const list=srt?[...all].sort(srt):all,shown=allCoins?list:list.slice(0,TOP);
+  $('tiles').innerHTML=shown.map(tile).join('')+(list.length>TOP?`<button class="lbtn" id="moreCoins" style="grid-column:1/-1">${allCoins?'Show fewer coins':'Show all '+list.length+' coins'}</button>`:'');
+  if($('moreCoins'))$('moreCoins').onclick=()=>{allCoins=!allCoins;rHome()};
+  $('sorts').querySelectorAll('[data-csort]').forEach(b=>b.onclick=()=>{coinSort=b.dataset.csort;rHome()});
   const miss=COINS.filter(c=>!MK.coins?.[c]).length,why={approval_required:'Allow Nexus to use Composio when Claude asks, then tap ↻.',needs_reauth:'Reconnect Composio in Claude Settings → Connectors, then tap ↻.',server_not_connected:'Connect Composio in Claude Settings → Connectors, then tap ↻.',not_granted:'Allow Nexus to use Composio when Claude asks, then tap ↻.',unavailable:'This Claude app can\'t load live prices. The bot fills them in every hour.',timeout:'Coinbase didn\'t answer in time here. The bot fills them in every hour, or tap ↻.'}[lmErr];
   if(miss&&lmErr){$('pricesNote').textContent=`${miss} coin${miss>1?'s':''} couldn't load. ${why||'Coinbase didn\'t answer ('+lmErr+'). Tap ↻ to try again.'}`;return}
   $('pricesNote').textContent=MK.updated?`Prices from Coinbase, updated ${ago(MK.updated)}. The bot checks again in about ${nextIn()} minutes.`:'Prices appear after the bot\'s first check.'}
@@ -595,14 +609,14 @@ async function aiPlan(c,amt){const v=vol(c);
   const j=await askJSON(`You set the sell plan for a $${amt} buy of ${c} (${coinName(c)}) in a very simple crypto app for beginners. Coinbase data, refreshed hourly: ${JSON.stringify(facts(c))}. It typically moves ${v.toFixed(2)}% per hour. Choose a take-profit percent above the buy price and a stop-loss percent below it. Put the stop outside normal hourly wiggles so it doesn't trigger by accident, keep the possible loss modest, and make the goal reachable within a few days. Never promise anything. Reply ONLY with JSON: {"target_pct":number,"stop_pct":number,"reason":"one or two short sentences a child could understand"}`);
   if(j&&isFinite(+j.target_pct)&&isFinite(+j.stop_pct)&&+j.target_pct>0&&+j.stop_pct>0)return{target:clamp(half(+j.target_pct),1,50),stop:clamp(half(+j.stop_pct),1,20),reason:String(j.reason||'AI picked these from recent price moves.').slice(0,240)};
   return rulePlan(c)}
-function rulePick(){const ok=COINS.filter(c=>MK.coins?.[c]).map(c=>({c,m:MK.coins[c]}));if(!ok.length)return null;
+function rulePick(){const ok=coinsAll().filter(c=>MK.coins?.[c]).map(c=>({c,m:MK.coins[c]}));if(!ok.length)return null;
   const good=ok.filter(x=>x.m.trend==='up'&&x.m.rsi>=45&&x.m.rsi<=65).sort((a,b)=>(b.m.chg7d??-9)-(a.m.chg7d??-9));
   const k=good[0]||ok.find(x=>x.c==='BTC')||ok[0],rp=rulePlan(k.c);
   return{coin:k.c,stop:rp.stop,target:rp.target,reason:good[0]?`${coinName(k.c)} has been climbing steadily ${k.m.chg7d!=null?'this week ('+pct(k.m.chg7d)+')':'lately'} without looking overheated.`:'No coin is climbing cleanly right now, so this is the steadiest choice. Today might be a day to put in only a little, or wait.'}}
-async function aiPick(){const all=COINS.map(facts).filter(Boolean);if(!all.length)return null;
+async function aiPick(){const all=coinsAll().map(facts).filter(Boolean);if(!all.length)return null;
   const j=await askJSON(`You help a beginner pick ONE coin to buy in a simple crypto app. Latest Coinbase data (hourly): ${JSON.stringify(all.map(f=>({...f,typical_hourly_move_pct:+vol(f.coin).toFixed(2)})))}. Prefer a coin in a steady uptrend that is not overheated (RSI roughly 45 to 65). If nothing looks good, pick the steadiest and say plainly that it's a weak day. Also give a take-profit percent and a stop-loss percent. Never promise profit. Reply ONLY with JSON: {"coin":"BTC","reason":"two short plain sentences a child could understand","target_pct":number,"stop_pct":number}`);
   const c=String(j?.coin||'').toUpperCase();
-  if(j&&COINS.includes(c)&&price(c)){const rp=rulePlan(c);return{coin:c,reason:String(j.reason||rp.reason).slice(0,300),target:+j.target_pct>0?clamp(half(+j.target_pct),1,50):rp.target,stop:+j.stop_pct>0?clamp(half(+j.stop_pct),1,20):rp.stop}}
+  if(j&&coinsAll().includes(c)&&price(c)){const rp=rulePlan(c);return{coin:c,reason:String(j.reason||rp.reason).slice(0,300),target:+j.target_pct>0?clamp(half(+j.target_pct),1,50):rp.target,stop:+j.stop_pct>0?clamp(half(+j.stop_pct),1,20):rp.stop}}
   return rulePick()}
 
 /* ================= my trades ================= */
