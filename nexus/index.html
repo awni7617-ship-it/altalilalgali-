@@ -584,7 +584,7 @@ function rPick(){
   if(!F.pick)return`<p class="q">No prices yet</p><p class="small">AI needs the latest Coinbase prices. They arrive with the bot's next check, in about ${nextIn()} minutes.</p><button class="big ghost" data-act="close">OK</button>`;
   const k=F.pick,m=MK.coins[k.coin];
   return`<div class="small" style="font-weight:700;color:var(--em2)">✦ AI suggests</div>
-   <div class="fh" style="margin-top:12px">${coinIco(k.coin,64)}<div><h2>${esc(coinName(k.coin))}</h2><div class="small">${px(m.price)} · ${today(m)}</div></div></div>
+   <div class="fh" style="margin-top:12px">${coinIco(k.coin,64)}<div><h2>${esc(coinName(k.coin))}</h2><div class="small">${pxQ(m.price)} · ${today(m)}</div></div></div>
    <div class="why"><span class="st">✦</span><span>${esc(k.reason)}</span></div>
    <button class="big go" data-act="usepick" style="margin-top:18px">Buy ${esc(coinName(k.coin))}</button>
    <button class="big ghost" data-act="close" style="margin-top:10px">I'll pick a coin myself</button>
@@ -619,14 +619,14 @@ async function aiPlan(c,amt){const v=vol(c);
   const j=await askJSON(`You set the sell plan for a $${amt} buy of ${c} (${coinName(c)}) in a very simple crypto app for beginners. Coinbase data, refreshed hourly: ${JSON.stringify(facts(c))}. It typically moves ${v.toFixed(2)}% per hour. Choose a take-profit percent above the buy price and a stop-loss percent below it. Put the stop outside normal hourly wiggles so it doesn't trigger by accident, keep the possible loss modest, and make the goal reachable within a few days. Never promise anything. Reply ONLY with JSON: {"target_pct":number,"stop_pct":number,"reason":"one or two short sentences a child could understand"}`);
   if(j&&isFinite(+j.target_pct)&&isFinite(+j.stop_pct)&&+j.target_pct>0&&+j.stop_pct>0)return{target:clamp(half(+j.target_pct),1,50),stop:clamp(half(+j.stop_pct),1,20),reason:String(j.reason||'AI picked these from recent price moves.').slice(0,240)};
   return rulePlan(c)}
-function rulePick(){const ok=coinsAll().filter(c=>MK.coins?.[c]).map(c=>({c,m:MK.coins[c]}));if(!ok.length)return null;
+function rulePick(){const ok=coinsAll().filter(canBuy).filter(c=>MK.coins?.[c]).map(c=>({c,m:MK.coins[c]}));if(!ok.length)return null;
   const good=ok.filter(x=>x.m.trend==='up'&&x.m.rsi>=45&&x.m.rsi<=65).sort((a,b)=>(b.m.chg7d??-9)-(a.m.chg7d??-9));
   const k=good[0]||ok.find(x=>x.c==='BTC')||ok[0],rp=rulePlan(k.c);
   return{coin:k.c,stop:rp.stop,target:rp.target,reason:good[0]?`${coinName(k.c)} has been climbing steadily ${k.m.chg7d!=null?'this week ('+pct(k.m.chg7d)+')':'lately'} without looking overheated.`:'No coin is climbing cleanly right now, so this is the steadiest choice. Today might be a day to put in only a little, or wait.'}}
-async function aiPick(){const all=coinsAll().map(facts).filter(Boolean);if(!all.length)return null;
+async function aiPick(){const all=coinsAll().filter(canBuy).map(facts).filter(Boolean);if(!all.length)return null;
   const j=await askJSON(`You help a beginner pick ONE coin to buy in a simple crypto app. Latest Coinbase data (hourly): ${JSON.stringify(all.map(f=>({...f,typical_hourly_move_pct:+vol(f.coin).toFixed(2)})))}. Prefer a coin in a steady uptrend that is not overheated (RSI roughly 45 to 65). If nothing looks good, pick the steadiest and say plainly that it's a weak day. Also give a take-profit percent and a stop-loss percent. Never promise profit. Reply ONLY with JSON: {"coin":"BTC","reason":"two short plain sentences a child could understand","target_pct":number,"stop_pct":number}`);
   const c=String(j?.coin||'').toUpperCase();
-  if(j&&coinsAll().includes(c)&&price(c)){const rp=rulePlan(c);return{coin:c,reason:String(j.reason||rp.reason).slice(0,300),target:+j.target_pct>0?clamp(half(+j.target_pct),1,50):rp.target,stop:+j.stop_pct>0?clamp(half(+j.stop_pct),1,20):rp.stop}}
+  if(j&&coinsAll().includes(c)&&canBuy(c)&&price(c)){const rp=rulePlan(c);return{coin:c,reason:String(j.reason||rp.reason).slice(0,300),target:+j.target_pct>0?clamp(half(+j.target_pct),1,50):rp.target,stop:+j.stop_pct>0?clamp(half(+j.stop_pct),1,20):rp.stop}}
   return rulePick()}
 
 /* ================= my trades ================= */
