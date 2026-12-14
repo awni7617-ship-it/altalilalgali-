@@ -31,7 +31,7 @@ input:focus,select:focus{outline:none;border-color:var(--em)}
 .orb{width:52px;height:52px;border-radius:16px;background:radial-gradient(circle at 30% 30%,var(--em2),#065f46 70%);display:grid;place-items:center;font-size:24px;color:#03130c;flex:none}
 .arr{font-size:32px;line-height:1;color:var(--em2)}
 .fld{display:grid;gap:6px;font-size:14px;font-weight:700;color:var(--mute)}
-.money{position:relative;display:block}.money::before{content:'$';position:absolute;left:16px;top:50%;transform:translateY(-50%);color:var(--mute);font-weight:700}.money input{padding-left:32px}
+.money{position:relative;display:block}.money::before{content:var(--qs,'$');position:absolute;left:16px;top:50%;transform:translateY(-50%);color:var(--mute);font-weight:700}.money input{padding-left:32px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* shell */
@@ -295,7 +295,8 @@ a.li:hover{background:var(--s2)}.li .k{font-weight:700;font-size:17px}.li .d{fon
 /* ================= helpers ================= */
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const usd=v=>(v<0?'-$':'$')+Math.abs(+v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const QS=c=>({GBP:'£',EUR:'€'})[c||S?.set?.quote]||'$',USDLIKE=c=>!c||c==='USD'||c==='USDC';
+const usd=v=>(v<0?'-':'')+QS()+Math.abs(+v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const px=v=>!isFinite(v)||v==null?'—':v>=1000?'$'+(+v).toLocaleString('en-US',{maximumFractionDigits:2}):v>=1?'$'+(+v).toFixed(2):'$'+(+v).toPrecision(4);
 const pct=v=>!isFinite(v)?'—':(v>=0?'+':'')+(v*100).toFixed(2)+'%';
 const tm=t=>new Date(t).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -305,6 +306,12 @@ const nextIn=()=>Math.max(1,Math.round((nextRunAt()-Date.now())/60000));
 const clock=t=>new Date(t).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
 const half=v=>Math.round(v*2)/2,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const COINS=['BTC','ETH','SOL','XRP','DOGE','ADA','AVAX','LINK','LTC','BCH','DOT','XLM','HBAR','NEAR','ATOM','SHIB','PEPE'];const TOP=8;let allCoins=false,coinSort='pop';
+const QFALL={GBP:['BTC','ETH','SOL','ADA']};
+const qCoins=()=>USDLIKE(S.set.quote)?null:(MK.quoteCoins?.length&&MK.fx?.[S.set.quote]!=null?MK.quoteCoins:QFALL[S.set.quote]||null);
+const canBuy=c=>{const l=qCoins();return!l||l.includes(c)};
+const fxOf=c=>USDLIKE(c)?1:(MK.fx?.[c]??null);
+const pxQ=v=>{const q=S.set.quote,fx=fxOf(q);return fx==null||USDLIKE(q)?px(v):pq(v*fx,q)};
+const pq=(v,c)=>USDLIKE(c)?px(v):px(v).replace('$',QS(c));
 const coinsAll=()=>[...COINS,...(MK.movers||[]).filter(c=>!COINS.includes(c)&&MK.coins?.[c])];
 const SORTS=[['pop','Popular'],['up','📈 Up the most'],['down','📉 Down the most'],['hi','Highest price'],['lo','Lowest price']];
 const CN={BTC:['Bitcoin','#f7931a'],ETH:['Ethereum','#627eea'],SOL:['Solana','#9945ff'],XRP:['XRP','#3b4a54'],DOGE:['Dogecoin','#c2a633'],ADA:['Cardano','#1f4bd8'],AVAX:['Avalanche','#e84142'],LINK:['Chainlink','#2a5ada'],LTC:['Litecoin','#345d9d'],BCH:['Bitcoin Cash','#0ac18e'],DOT:['Polkadot','#e6007a'],XLM:['Stellar','#14b6e7'],HBAR:['Hedera','#4a4a4a'],NEAR:['NEAR','#00c08b'],ATOM:['Cosmos','#2e3148'],SHIB:['Shiba Inu','#e42d04'],PEPE:['Pepe','#3d8f2f']};
@@ -459,7 +466,7 @@ function rHome(){
   if(offline())al.push(`<div class="alert">${warnI}<div><b>The bot hasn't checked in for ${esc(ago(ST.updated).replace(' ago',''))}</b><span class="small">Open the "Nexus trading bot (hourly)" scheduled task in Claude and check it's turned on.</span></div></div>`);
   $('alerts').innerHTML=al.join('');
   $('botCard').innerHTML=botCard(run,wait);
-  const tile=c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?.chg24>.2?'<span class="hot">Big jump · risky</span>':''}${m?.spark?.length>1?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`};
+  const tile=c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?.chg24>.2?'<span class="hot">Big jump · risky</span>':''}${!canBuy(c)?'<span class="small">$ only</span>':''}${m?.spark?.length>1?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`};
   const ups=coinsAll().filter(c=>MK.coins?.[c]?.chg24>0).sort((a,b)=>MK.coins[b].chg24-MK.coins[a].chg24).slice(0,6);
   $('upToday').innerHTML=Object.keys(MK.coins||{}).length?`<h2 class="h2">📈 Going up today</h2>${ups.length?`<div class="tiles">${ups.map(tile).join('')}</div><p class="small" style="margin-top:10px">Coins that rose most in the last 24 hours. Going up today doesn't mean they keep going up.</p>`:'<p class="small">No coins are up today. Prices change all the time, so check back later.</p>'}`:'';
   $('sorts').innerHTML=SORTS.map(([k,l])=>`<button data-csort="${k}" class="${coinSort===k?'cur':''}">${l}</button>`).join('');
@@ -480,10 +487,10 @@ function botCard(run,wait){
   if(S.killed)now.push(row('🛑','Emergency stop is on','Robots won\'t buy anything. Trades you pick yourself still go through. Change it in <a href="#me">Me</a>.'));
   else if(S.paused)now.push(row('⏸️','Robots are paused','They keep what they bought, but won\'t buy more.'));
   if(wait.length){const amt=wait.reduce((a,i)=>a+i.o.amount,0);
-    if(usdCash!=null&&usdCash<amt)now.push(row('💷',`Can't buy yet: no ${esc(FIATN[q]||q)}`,`You have ${wait.length} trade${wait.length>1?'s':''} waiting (${usd(amt)}), but your cash is ${money(mf.val,mf.cur)}. The bot only buys with ${esc(q)}, so it will skip ${wait.length>1?'them':'it'}. Change some to ${esc(q)} on Coinbase.`));
+    if(usdCash!=null&&usdCash<amt)now.push(row('💷',`Can't buy yet: no ${esc(FIATN[q]||q)}`,`You have ${wait.length} trade${wait.length>1?'s':''} waiting (${usd(amt)}), but your cash is ${money(mf.val,mf.cur)}. The bot only buys with ${esc(q)}, so it will skip ${wait.length>1?'them':'it'}. Change some to ${esc(q)} on Coinbase${mf.cur==='GBP'?', or pay with pounds instead':''}.`)+(mf.cur==='GBP'?`<div style="padding:0 16px 16px"><button class="lbtn" data-payq="GBP" style="width:100%">Pay with £ instead</button></div>`:''));
     else now.push(row('🛒',`Buying ${wait.map(i=>esc(coinName(i.o.coin))).join(', ')} next`,`${usd(amt)} at the next check, around ${clock(nextRunAt())}.`))}
   if(run.length)now.push(row('👀',`Watching ${run.length} trade${run.length>1?'s':''}`,'It sells by itself when a coin hits your profit goal, or at your stop if the price falls.'));
-  if(!wait.length&&!run.length&&!offline())now.push(row('😴','Waiting for you','Tap a coin below and press "Let the bot trade". Until then it only checks prices.'));
+  if(!wait.length&&!run.length&&!offline())now.push(row('😴','Waiting for you','Tap a coin below and press "Let the bot trade". Until then it only checks prices.')+(mf.cur==='GBP'&&mf.val>0&&q!=='GBP'&&cashOf(q)<1?`<div style="padding:0 16px 16px"><p class="small" style="margin:0 0 10px">Your cash is ${money(mf.val,'GBP')}. The bot buys with ${esc(FIATN[q]||q)}, so switch to pounds to use it (Bitcoin, Ethereum, Solana and Cardano).</p><button class="lbtn" data-payq="GBP" style="width:100%">Pay with £ instead</button></div>`:''));
   const recent=[...(ST.feed||[]).slice(0,3).map(p=>({t:p.t,title:p.title,body:p.body})),...(ST.log||[]).slice(0,1).map(l=>({t:ST.updated,title:'Last check',body:l}))].slice(0,3);
   return`<div class="sec-h h2"><span>What the bot is doing</span>${(ST.feed||[]).length?'<a href="#mine" style="font-size:16px">History ›</a>':''}</div>
   <div class="card"><div class="bc-h"><b><span class="dot ${st==='on'?'':'w'}"></span>${esc(txt)}</b></div>
@@ -492,6 +499,7 @@ function botCard(run,wait){
   ${recent.length?`<div class="bc-now" style="display:block"><span class="small" style="text-transform:uppercase;letter-spacing:.06em">Latest</span>${recent.map(p=>`<div style="margin-top:8px"><b style="font-size:15px">${esc(p.title)}</b><p>${esc(p.body||'')}</p><span class="small">${tm(p.t)}</span></div>`).join('')}</div>`:''}</div>`}
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-buy]');if(b){startFlow(b.dataset.buy);return}
+  const pqb=e.target.closest('[data-payq]');if(pqb){requireLive(()=>{S.set.quote=pqb.dataset.payq;save();toast(`Done. The bot now buys with ${FIATN[S.set.quote]}.`);render(true)});return}
   const cn=e.target.closest('[data-cancel]');if(cn){S.orders=S.orders.filter(o=>o.id!==cn.dataset.cancel);save();toast('Canceled. Nothing was bought.');render(true);return}
   const q=e.target.closest('[data-q]');if(q)ask(q.dataset.q)});
 $('askAI').onclick=()=>aiPickFlow();
@@ -532,27 +540,28 @@ function rFlow(){
      <button class="big ghost" data-act="close" style="margin-top:10px">Done</button></div>`;return}
   body.innerHTML=head+`<svg class="fchart" id="fChart" aria-label="${esc(name)} price over the last 2 days"></svg><div class="tl"><span>2 days ago</span><span>Now</span></div>
    <p class="q">How much do you want to put in?</p>
-   <label class="money amtbox"><input id="fAmt" type="number" inputmode="decimal" min="1" step="1" value="${+F.amt||''}" aria-label="Amount in dollars"></label>
-   <div class="chips">${[10,25,50,100].map(v=>`<button data-amt="${v}">$${v}</button>`).join('')}</div>
+   <label class="money amtbox" style="--qs:'${QS()}'"><input id="fAmt" type="number" inputmode="decimal" min="1" step="1" value="${+F.amt||''}" aria-label="Amount in ${esc(FIATN[S.set.quote]||S.set.quote)}"></label>
+   <div class="chips">${[10,25,50,100].map(v=>`<button data-amt="${v}">${QS()}${v}</button>`).join('')}</div>
    <p class="note" id="fCash"></p><div id="fPlan"></div>`;
   area($('fChart'),m.spark,{pad:6});
   const inp=$('fAmt');inp.oninput=()=>{F.amt=+inp.value||0;amtNote();rPlan()};inp.onkeydown=e=>{if(e.key==='Enter')inp.blur()};
   amtNote();rPlan()}
 function amtNote(){if(!F)return;const n=$('fCash'),a=+F.amt||0,ok=cashKnown(),c=cashOf(S.set.quote);
+  if(!canBuy(F.coin)){n.innerHTML=`<span style="color:var(--warn)">Coinbase doesn't sell ${esc(coinName(F.coin))} for ${esc(FIATN[S.set.quote]||S.set.quote)}. With ${QS()} you can buy ${qCoins().map(coinName).join(', ')}.</span>`;return}
   document.querySelectorAll('.chips button').forEach(b=>b.classList.toggle('cur',+b.dataset.amt===a));
   const mf=mainFiat();
-  n.innerHTML=a<1?'<span class="small">Enter at least $1.</span>':ok&&a>c&&mf.cur!==S.set.quote&&mf.val>0?`<span style="color:var(--warn)">Your cash is ${money(mf.val,mf.cur)} in ${FIATN[mf.cur]||mf.cur}. Nexus buys with ${FIATN[S.set.quote]||S.set.quote}, so this trade can't go through.</span>`:ok&&a>c?`<span style="color:var(--warn)">You only have ${usd(c)} on Coinbase. Pick less, or <a href="${CB}" class="up">add money</a>.</span>`:ok?`<span class="small">You have ${usd(c)} on Coinbase.</span>`:'<span class="small">We check your Coinbase cash every hour.</span>'}
+  n.innerHTML=a<1?'<span class="small">Enter at least ${QS()}1.</span>':ok&&a>c&&mf.cur!==S.set.quote&&mf.val>0?`<span style="color:var(--warn)">Your cash is ${money(mf.val,mf.cur)} in ${FIATN[mf.cur]||mf.cur}. Nexus buys with ${FIATN[S.set.quote]||S.set.quote}, so this trade can't go through.</span>`:ok&&a>c?`<span style="color:var(--warn)">You only have ${usd(c)} on Coinbase. Pick less, or <a href="${CB}" class="up">add money</a>.</span>`:ok?`<span class="small">You have ${usd(c)} on Coinbase.</span>`:'<span class="small">We check your Coinbase cash every hour.</span>'}
 function rPlan(){const el=$('fPlan');if(!F||!el)return;const p=price(F.coin),a=+F.amt||0,pl=plan();let h='';
   if(F.mode==='ai'&&!pl)h=`<div class="aiplan"><div class="ap-h"><span class="st">✦</span><b>AI is choosing when to sell…</b><span class="mspin"></span></div><p class="ap-why">It's looking at how ${esc(coinName(F.coin))} has moved lately.</p></div>`;
   else{const tp=p*(1+pl.target/100),sp=p*(1-pl.stop/100),b=pl.stop/(pl.stop+pl.target)*100;
     h=F.mode==='ai'?`<div class="aiplan"><div class="ap-h"><span class="st">✦</span><b>AI's plan for selling</b></div>
-      <div class="ap-r"><span>Sells for profit at <b style="color:var(--ink)">${px(tp)}</b></span><b class="up">+${usd(a*pl.target/100)}</b></div>
-      <div class="ap-r"><span>Sells to protect you at <b style="color:var(--ink)">${px(sp)}</b></span><b class="down">-${usd(a*pl.stop/100)}</b></div>
+      <div class="ap-r"><span>Sells for profit at <b style="color:var(--ink)">${pxQ(tp)}</b></span><b class="up">+${usd(a*pl.target/100)}</b></div>
+      <div class="ap-r"><span>Sells to protect you at <b style="color:var(--ink)">${pxQ(sp)}</b></span><b class="down">-${usd(a*pl.stop/100)}</b></div>
       <div class="track" style="--b:${b}%;margin:18px 6px 6px"><i class="b" style="left:${b}%"></i><i style="left:${b}%"></i></div>
       ${pl.reason?`<p class="ap-why">${esc(pl.reason)}</p>`:''}</div>`
      :`<div class="aiplan" style="background:var(--s2);border-color:var(--line)">
-      <div class="stepr" style="border-top:0;padding-top:0"><div><b>Sell when I'm up</b><span class="small">at ${px(tp)}</span></div><div class="pm"><button data-act="t-" aria-label="Lower goal">−</button><output>+${pl.target}%</output><button data-act="t+" aria-label="Raise goal">+</button></div><div class="eq up">You'd make about +${usd(a*pl.target/100)}</div></div>
-      <div class="stepr" style="padding-bottom:0"><div><b>Sell if it drops</b><span class="small">at ${px(sp)}, to protect you</span></div><div class="pm"><button data-act="s-" aria-label="Smaller stop">−</button><output>−${pl.stop}%</output><button data-act="s+" aria-label="Bigger stop">+</button></div><div class="eq down">You'd lose about ${usd(a*pl.stop/100)} at most</div></div></div>`}
+      <div class="stepr" style="border-top:0;padding-top:0"><div><b>Sell when I'm up</b><span class="small">at ${pxQ(tp)}</span></div><div class="pm"><button data-act="t-" aria-label="Lower goal">−</button><output>+${pl.target}%</output><button data-act="t+" aria-label="Raise goal">+</button></div><div class="eq up">You'd make about +${usd(a*pl.target/100)}</div></div>
+      <div class="stepr" style="padding-bottom:0"><div><b>Sell if it drops</b><span class="small">at ${pxQ(sp)}, to protect you</span></div><div class="pm"><button data-act="s-" aria-label="Smaller stop">−</button><output>−${pl.stop}%</output><button data-act="s+" aria-label="Bigger stop">+</button></div><div class="eq down">You'd lose about ${usd(a*pl.stop/100)} at most</div></div></div>`}
   h+=`<button class="linkb" data-act="${F.mode==='ai'?'me':'ai'}">${F.mode==='ai'?"I'd rather choose when it sells":'Let AI decide instead'}</button>
    <button class="big go" data-act="place" ${!amtOk()||!pl?'disabled':''}>Let the bot trade</button>
    <p class="small center" style="margin:12px 0 0">The bot buys within about ${nextIn()} minutes, then Coinbase sells for you automatically. Amounts are before fees. Crypto can drop fast, so only use money you can spare.</p>`;
@@ -593,8 +602,9 @@ $('shBody').addEventListener('click',e=>{
   else if(a==='usepick'){const k=F.pick;F=null;startFlow(k.coin,k)}});
 function place(){requireLive(()=>{if(!F)return;const p=price(F.coin),amt=Math.round((+F.amt||0)*100)/100,pl=plan();
   if(!p||!pl){toast('Not ready yet. Try again in a moment.');return}
-  if(!amtOk()){toast(amt<1?'Enter at least $1.':(mainFiat().cur!==S.set.quote&&mainFiat().val>0?`Your cash is ${money(mainFiat().val,mainFiat().cur)}. Nexus can only buy with ${FIATN[S.set.quote]||S.set.quote}.`:`You only have ${money(cashOf(S.set.quote),S.set.quote)} on Coinbase.`));return}
-  const o={id:'o'+Date.now(),coin:F.coin,side:'BUY',amount:amt,price:p,maxMove:3,stopPct:pl.stop,targetPct:pl.target,t:Date.now(),ai:F.mode==='ai',reason:F.mode==='ai'?String(pl.reason||'').slice(0,240):''};
+  if(!canBuy(F.coin)){toast(`Coinbase doesn't sell ${coinName(F.coin)} for ${FIATN[S.set.quote]||S.set.quote}. Pick ${qCoins().map(coinName).join(', ')}, or pay with US dollars.`);return}
+  if(!amtOk()){toast(amt<1?`Enter at least ${QS()}1.`:(mainFiat().cur!==S.set.quote&&mainFiat().val>0?`Your cash is ${money(mainFiat().val,mainFiat().cur)}. Nexus can only buy with ${FIATN[S.set.quote]||S.set.quote}.`:`You only have ${money(cashOf(S.set.quote),S.set.quote)} on Coinbase.`));return}
+  const o={id:'o'+Date.now(),coin:F.coin,side:'BUY',cur:S.set.quote,amount:amt,price:p,maxMove:3,stopPct:pl.stop,targetPct:pl.target,t:Date.now(),ai:F.mode==='ai',reason:F.mode==='ai'?String(pl.reason||'').slice(0,240):''};
   S.orders=[...S.orders,o].slice(-30);save();LS.set('nexus-amt',amt);F.placed=o;F.step='done';rFlow();render()})}
 function confetti(){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;const box=document.createElement('div');box.className='confetti';
   box.innerHTML=Array.from({length:44},(_,i)=>`<i style="left:${(Math.random()*100).toFixed(1)}%;background:${['#34d399','#10b981','#fbbf24','#38bdf8','#f472b6'][i%5]};animation-delay:${(Math.random()*.3).toFixed(2)}s;animation-duration:${(1.3+Math.random()).toFixed(2)}s"></i>`).join('');
@@ -620,24 +630,24 @@ async function aiPick(){const all=coinsAll().map(facts).filter(Boolean);if(!all.
   return rulePick()}
 
 /* ================= my trades ================= */
-function xState(x){const now=price(x.coin)||x.entry,val=x.qty*now,pl=val-x.cost;
-  const st=now>=x.target?['g','Goal reached','It reached your goal, so Coinbase sells it for you.']:now<=x.stop?['r','Stopped','It hit the safety stop, so Coinbase sold it to protect you.']:['g','Running',`Now worth about ${usd(val)}. Coinbase sells at ${px(x.target)} or ${px(x.stop)}.`];
+function xState(x){const cur=x.cur||'USD',fx=fxOf(cur),pu=price(x.coin),now=pu&&fx!=null?pu*fx:x.entry,val=x.qty*now,pl=val-x.cost;
+  const st=now>=x.target?['g','Goal reached','It reached your goal, so Coinbase sells it for you.']:now<=x.stop?['r','Stopped','It hit the safety stop, so Coinbase sold it to protect you.']:['g','Running',`Now worth about ${money(val,x.cur||'USD')}. Coinbase sells at ${pq(x.target,x.cur||'USD')} or ${pq(x.stop,x.cur||'USD')}.`];
   return{now,val,pl,st,run:st[1]==='Running'}}
 function liveCard(x){const s=xState(x),span=(x.target-x.stop)||1,pos=clamp((s.now-x.stop)/span*100,0,100),b=clamp((x.entry-x.stop)/span*100,0,100);
-  return`<div class="card tcard"><div class="tc-top">${coinIco(x.coin)}<div><div class="nm">${esc(coinName(x.coin))}</div><div class="small">${esc(x.label)} · ${usd(x.cost)} at ${px(x.entry)}</div></div><div class="rt"><b class="${s.pl>=0?'up':'down'}">${s.pl>=0?'+':'-'}${usd(Math.abs(s.pl))}</b><span class="badge ${s.st[0]}">${s.st[1]}</span></div></div>
-   <div class="track" style="--b:${b}%"><i class="b" style="left:${b}%"></i><i style="left:${pos}%"></i></div><div class="tl"><span>Safety ${px(x.stop)}</span><span>Goal ${px(x.target)}</span></div>
+  return`<div class="card tcard"><div class="tc-top">${coinIco(x.coin)}<div><div class="nm">${esc(coinName(x.coin))}</div><div class="small">${esc(x.label)} · ${money(x.cost,x.cur||'USD')} at ${pq(x.entry,x.cur||'USD')}</div></div><div class="rt"><b class="${s.pl>=0?'up':'down'}">${s.pl>=0?'+':'-'}${money(Math.abs(s.pl),x.cur||'USD')}</b><span class="badge ${s.st[0]}">${s.st[1]}</span></div></div>
+   <div class="track" style="--b:${b}%"><i class="b" style="left:${b}%"></i><i style="left:${pos}%"></i></div><div class="tl"><span>Safety ${pq(x.stop,x.cur||'USD')}</span><span>Goal ${pq(x.target,x.cur||'USD')}</span></div>
    <p class="small" style="margin:8px 0 0">${esc(s.st[2])}</p></div>`}
 function simpleCard(c,title,sub,badge){return`<div class="card tcard"><div class="tc-top">${coinIco(c)}<div><div class="nm">${esc(title)}</div><div class="small">${esc(sub)}</div></div><span class="badge ${badge[0]}">${esc(badge[1])}</span></div></div>`}
-const robotX=()=>Object.values(ST?.positions||{}).map(p=>({coin:p.coin,cost:p.cost,entry:p.entry,qty:p.qty,stop:p.stop,target:p.target,label:botById(p.bot)?.name||'Robot'}));
+const robotX=()=>Object.values(ST?.positions||{}).map(p=>({coin:p.coin,cur:p.cur||'USD',cost:p.cost,entry:p.entry,qty:p.qty,stop:p.stop,target:p.target,label:botById(p.bot)?.name||'Robot'}));
 function myItems(){const used=new Set(),done=ST?.doneOrders||[],trs=ST?.trades||[],feed=ST?.feed||[];
   return[...S.orders].reverse().map(o=>{const buy=o.side==='BUY';
     if(!done.includes(o.id))return{o,k:'wait'};
     const tr=trs.find(t=>t.manual&&!used.has(t)&&t.coin===o.coin&&t.side===(buy?'buy':'sell')&&Math.abs(t.value-o.amount)<0.01&&t.t>=o.t);
-    if(tr){used.add(tr);if(buy&&o.stopPct&&o.targetPct&&tr.price>0)return{o,k:'live',x:{coin:o.coin,cost:tr.value,entry:tr.price,qty:tr.value/tr.price,stop:tr.price*(1-o.stopPct/100),target:tr.price*(1+o.targetPct/100),label:o.ai?'AI plan':'Your plan'}};return{o,k:'done',tr}}
+    if(tr){used.add(tr);if(buy&&o.stopPct&&o.targetPct&&tr.price>0)return{o,k:'live',x:{coin:o.coin,cost:tr.value,entry:tr.price,qty:tr.value/tr.price,stop:tr.price*(1-o.stopPct/100),target:tr.price*(1+o.targetPct/100),label:o.ai?'AI plan':'Your plan',cur:tr.cur||o.cur||'USD'}};return{o,k:'done',tr}}
     const f=feed.find(p=>p.coin===o.coin&&p.t>=o.t&&/not placed|failed/i.test(p.title));
     return f?{o,k:'fail',f}:{o,k:'sent'}})}
 function itemCard(i){const o=i.o,nm=coinName(o.coin),buy=o.side==='BUY';
-  if(i.k==='wait')return`<div class="card tcard"><div class="tc-top">${coinIco(o.coin)}<div><div class="nm">${buy?'Buying':'Selling'} ${usd(o.amount)} of ${esc(nm)}</div><div class="small">The bot does it in about ${nextIn()} min${o.stopPct&&o.targetPct?` · goal +${o.targetPct}% · stop −${o.stopPct}%`:''}</div></div><span class="badge w">Waiting</span></div><button data-cancel="${esc(o.id)}" class="ghost" style="width:100%;margin-top:12px">Cancel</button></div>`;
+  if(i.k==='wait')return`<div class="card tcard"><div class="tc-top">${coinIco(o.coin)}<div><div class="nm">${buy?'Buying':'Selling'} ${money(o.amount,o.cur||'USD')} of ${esc(nm)}</div><div class="small">The bot does it in about ${nextIn()} min${o.stopPct&&o.targetPct?` · goal +${o.targetPct}% · stop −${o.stopPct}%`:''}</div></div><span class="badge w">Waiting</span></div><button data-cancel="${esc(o.id)}" class="ghost" style="width:100%;margin-top:12px">Cancel</button></div>`;
   if(i.k==='live')return liveCard(i.x);
   if(i.k==='done')return simpleCard(o.coin,`${buy?'Bought':'Sold'} ${usd(i.tr.value)} of ${nm}`,`${tm(i.tr.t)} at ${px(i.tr.price)}`,['g','Done']);
   if(i.k==='fail')return simpleCard(o.coin,`${usd(o.amount)} of ${nm} was not bought`,i.f.body,['r','Not placed']);
@@ -674,7 +684,7 @@ function rMe(full){
   <div class="card" style="padding:16px;display:grid;gap:14px">
    <label class="fld">Your name<input id="pName" maxlength="40" value="${esc(P?.name||claudeName)}"></label>
    <div class="fld">Color<div class="colors">${AVC.map(c=>`<button data-col="${c}" class="${c===m.color?'cur':''}" style="background:${c}" aria-label="Color ${c}"></button>`).join('')}</div></div>
-   <label class="fld">Pay with<select id="quote"><option value="USD" ${q==='USD'?'selected':''}>US Dollars (USD)</option><option value="USDC" ${q==='USDC'?'selected':''}>USD Coin (USDC)</option></select></label>
+   <label class="fld">Pay with<select id="quote"><option value="USD" ${q==='USD'?'selected':''}>US Dollars (USD)</option><option value="USDC" ${q==='USDC'?'selected':''}>USD Coin (USDC)</option><option value="GBP" ${q==='GBP'?'selected':''}>British pounds (GBP) · BTC, ETH, SOL, ADA only</option></select></label>
    <div><button class="go" id="pSave">Save</button> <span class="small" id="pMsg"></span></div></div>
   <p class="small" style="margin:20px 0 0">Your Nexus account is tied to your Claude sign-in. Only you can see it, and it trades with the Coinbase account connected to your Claude.</p>`;
   $('pSave').onclick=()=>{const n=$('pName').value.trim();if(!n){$('pMsg').textContent='Enter a name.';return}P={...(P||{created:Date.now()}),name:n,color:P?.color||m.color};saveProfile();$('pMsg').textContent='Saved.';render(true)};

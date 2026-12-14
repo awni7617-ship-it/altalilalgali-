@@ -44,15 +44,33 @@ def universe():
     return [b for _, b in sorted(up, reverse=True)[:MOVERS_MAX]]
 
 
-def qprice(coin, v, up=False):
+USDLIKE = ('USD', 'USDC')
+QI = {}  # for a non-dollar quote such as GBP: coin -> {'price', 'pinc', 'binc'} of the <coin>-<quote> market
+
+
+def quote_info(quote):
+    """Coinbase's <coin>-<quote> markets (e.g. BTC-GBP): price now and price/size steps. Read only."""
+    r = tool('COINBASE_AGENTS_MCP_COINBASE_PRODUCTS_LIST', {'symbol': quote, 'product_type': 'SPOT'})
+    out = {}
+    for p in find_list(r, lambda l: isinstance(l[0], dict) and 'product_id' in l[0]) or []:
+        if p.get('quote_currency_id') == quote and p.get('status') == 'online' and not p.get('trading_disabled'):
+            try:
+                out[str(p['base_currency_id'])] = {'price': float(p['price']), 'pinc': str(p.get('price_increment') or '0.01'),
+                                                   'binc': str(p.get('base_increment') or '0.00000001')}
+            except Exception:
+                pass
+    return out
+
+
+def qprice(coin, v, up=False, inc=None):
     from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
-    inc = Decimal(PINC.get(coin) or ('0.01' if v >= 1 else '0.000001'))
+    inc = Decimal(inc or PINC.get(coin) or ('0.01' if v >= 1 else '0.000001'))
     return str((Decimal(repr(float(v))) / inc).to_integral_value(ROUND_CEILING if up else ROUND_FLOOR) * inc)
 
 
-def qsize(coin, v):
+def qsize(coin, v, inc=None):
     from decimal import Decimal, ROUND_FLOOR
-    inc = Decimal(BINC.get(coin, '0.00000001'))
+    inc = Decimal(inc or BINC.get(coin, '0.00000001'))
     return str((Decimal(repr(float(v))) / inc).to_integral_value(ROUND_FLOOR) * inc)
 CONFIRM = 'i understand i can lose real money'
 
@@ -256,15 +274,30 @@ def ai_review(bot_name, coin, s, price, f, k):
 
 # ---------------- orders ----------------
 def place_buy(coin, quote, usd, stop, target, price):
+    """usd = amount in the quote currency. stop/target/price are dollar prices; for a non-dollar quote they are
+    rescaled to that market's own price (e.g. BTC-GBP) and rounded to its price step."""
+    pinc = None
+    if quote not in USDLIKE:
+        qi = QI.get(coin)
+        if not qi:
+            raise RuntimeError(f'Coinbase has no {coin}-{quote} market, so this coin can only be bought with US dollars')
+        k = qi['price'] / price
+        stop, target, price, pinc = (stop * k if stop else None), (target * k if target else None), qi['price'], qi['pinc']
     r = tool('COINBASE_AGENTS_MCP_COINBASE_ORDERS_CREATE', {
         'product_id': f'{coin}-{quote}', 'side': 'BUY', 'type': 'market', 'quote_size': f'{usd:.2f}',
-        **({'attached_stop_loss_price': qprice(coin, stop)} if stop else {}),
-        **({'attached_take_profit_price': qprice(coin, target, up=True)} if target else {})})
+        **({'attached_stop_loss_price': qprice(coin, stop, inc=pinc)} if stop else {}),
+        **({'attached_take_profit_price': qprice(coin, target, up=True, inc=pinc)} if target else {})})
     return fill(r, usd / price, price)
 
 
 def place_sell(coin, quote, usd, price):
-    r = tool('COINBASE_AGENTS_MCP_COINBASE_ORDERS_CREATE', {'product_id': f'{coin}-{quote}', 'side': 'SELL', 'type': 'market', 'base_size': qsize(coin, usd / price)})
+    binc = None
+    if quote not in USDLIKE:
+        qi = QI.get(coin)
+        if not qi:
+            raise RuntimeError(f'Coinbase has no {coin}-{quote} market')
+        price, binc = qi['price'], qi['binc']
+    r = tool('COINBASE_AGENTS_MCP_COINBASE_ORDERS_CREATE', {'product_id': f'{coin}-{quote}', 'side': 'SELL', 'type': 'market', 'base_size': qsize(coin, usd / price, inc=binc)})
     return fill(r, usd / price, price)
 
 
@@ -334,6 +367,15 @@ def run(settings, prev=None, dry=False):
                 log.append(f'{c} data: {e}')
     market = {'updated': now, 'coins': {c: {kk: (float('%.6g' % vv) if isinstance(vv, float) else vv) for kk, vv in facts(c, k).items()} for c, k in K.items() if len(k) > 60}}
     market['movers'] = [c for c in movers if c in market['coins']]
+    QI.clear()
+    if lim['quote'] not in USDLIKE:
+        try:
+            QI.update(quote_info(lim['quote']))
+            if QI.get('BTC') and K.get('BTC'):
+                market['fx'] = {lim['quote']: QI['BTC']['price'] / K['BTC'][-1][4]}
+            market['quoteCoins'] = sorted(c for c in QI if c in market['coins'])
+        except Exception as e:
+            log.append(f'{lim["quote"]} markets: {e}')
     price = {c: k[-1][4] for c, k in K.items() if k}
 
     # 2. scores
@@ -397,6 +439,8 @@ def run(settings, prev=None, dry=False):
     for bid, cfg in bots_cfg.items():
         if not cfg.get('active') or bid not in BOTS:
             continue
+        if lim['quote'] not in USDLIKE:
+            log.append(f'{BOTS[bid][0]}: robots trade in US dollars only, skipped'); continue
         name, sig = BOTS[bid]
         for coin in cfg.get('coins') or []:
             k = K.get(coin)
@@ -433,7 +477,7 @@ def run(settings, prev=None, dry=False):
             try:
                 oid, qty, fp = place_buy(coin, lim['quote'], amt, s['stop'], s['target'], px)
                 st['used'] += amt; st['usedB'][bid] = st['usedB'].get(bid, 0) + amt; placed += 1
-                st['positions'][key] = {'coin': coin, 'bot': bid, 'qty': qty, 'entry': fp, 'stop': s['stop'], 'target': s['target'], 't': now, 'cost': amt, 'order': oid}
+                st['positions'][key] = {'coin': coin, 'bot': bid, 'qty': qty, 'entry': fp, 'stop': s['stop'], 'target': s['target'], 't': now, 'cost': amt, 'order': oid, 'cur': lim['quote']}
                 st['trades'].insert(0, {'t': now, 'coin': coin, 'bot': bid, 'side': 'buy', 'value': amt, 'price': fp, 'pnl': None, 'why': s['why'], 'ai': rv})
                 post(f'{name} bought ${amt:.2f} of {coin}', f"At {fp:.6g} because: {s['why']}. Stop {s['stop']:.6g}, target {s['target']:.6g}, both held by Coinbase. Nexus AI: {rv['reason']}", bot=bid)
             except Exception as ex:
@@ -465,8 +509,9 @@ def run(settings, prev=None, dry=False):
                 oid, qty, fp = place_buy(c, lim['quote'], amt, stop, tgt, px)
             else:
                 oid, qty, fp = place_sell(c, lim['quote'], amt, px)
-            st['trades'].insert(0, {'t': now, 'coin': c, 'side': o['side'].lower(), 'value': amt, 'price': fp, 'pnl': None, 'why': 'your order', 'manual': True})
-            post(f"Your {o['side'].lower()} of ${amt:.2f} {c} went through", f'Filled around {fp:.6g}.', coin=c)
+            st['trades'].insert(0, {'t': now, 'coin': c, 'side': o['side'].lower(), 'value': amt, 'price': fp, 'pnl': None, 'why': 'your order', 'manual': True, 'cur': lim['quote']})
+            sym = {'GBP': '£', 'EUR': '€'}.get(lim['quote'], '$')
+            post(f"Your {o['side'].lower()} of {sym}{amt:.2f} {c} went through", f'Filled around {sym}{fp:.6g}.', coin=c)
         except Exception as ex:
             post(f'Your {c} order failed', str(ex)[:200], coin=c)
 
