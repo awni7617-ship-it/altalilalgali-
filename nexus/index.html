@@ -192,6 +192,17 @@ a.li:hover{background:var(--s2)}.li .k{font-weight:700;font-size:17px}.li .d{fon
 .warnbox{border:1px solid #5c4410;background:#231a07;border-radius:16px;padding:14px;font-size:15px;color:#e9d9b0;margin-bottom:16px}
 .dlg{position:fixed;inset:0;z-index:40;display:none;place-items:center;background:#000c;padding:16px}.dlg.on{display:grid}
 .dlg .card{max-width:440px;width:100%;padding:22px}
+.lock{z-index:45}
+.lk{max-width:400px;margin:0 auto;padding:calc(40px + env(safe-area-inset-top)) 24px 30px;min-height:100%;display:flex;flex-direction:column;align-items:center;text-align:center}
+.lk .mark{width:60px;height:60px;border-radius:18px}.lk .mark svg{width:34px;height:34px}
+.lk h1{font-size:28px;margin:22px 0 6px}.lk p{margin:0;color:var(--mute)}
+.pins{display:flex;gap:20px;margin:30px 0 8px}.pins i{width:18px;height:18px;border-radius:50%;border:2px solid var(--mute);transition:background .1s}.pins i.on{background:var(--em2);border-color:var(--em2)}
+.pins.shake{animation:shake .4s}@keyframes shake{20%,60%{transform:translateX(-10px)}40%,80%{transform:translateX(10px)}}
+.lk-msg{min-height:26px;font-weight:700;font-size:15px}
+.pad{display:grid;grid-template-columns:repeat(3,78px);gap:16px;margin-top:14px}
+.pad button{width:78px;height:78px;border-radius:50%;font:600 30px 'Sora',sans-serif;padding:0;min-height:0}
+.pad .nb{background:transparent;border-color:transparent;font-size:24px}
+.lk-foot{margin-top:auto;padding-top:26px;display:grid;gap:8px;justify-items:center}
 .toast{position:fixed;left:50%;bottom:calc(100px + env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;z-index:50;background:var(--s3);border:1px solid var(--line);padding:12px 18px;border-radius:14px;font-weight:700;transition:.2s;pointer-events:none;width:max-content;max-width:90vw;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 </style>
@@ -262,6 +273,7 @@ a.li:hover{background:var(--s2)}.li .k{font-weight:700;font-size:17px}.li .d{fon
   <p class="small" style="font-size:15px">Nexus places real orders on your Coinbase account. Crypto can fall fast, and no bot or AI can promise a profit.</p>
   <label class="fld">Type: I understand I can lose real money<input id="dlgIn" autocomplete="off"></label>
   <div style="display:flex;gap:10px;margin-top:16px"><button class="go" id="dlgOk" style="flex:1">Confirm</button><button id="dlgNo" style="flex:1">Cancel</button></div></div></div>
+<div class="ov lock on" id="lock" role="dialog" aria-modal="true" aria-label="Log in"><div class="lk" id="lkBody"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#03130c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-6 4 4 7-9"/></svg></span><h1>Nexus</h1><div class="spin"></div></div></div>
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -530,6 +542,10 @@ function rMe(full){
    <a class="li" href="#copy"><div><div class="k">Auto-trading robots</div><div class="d">${ab?ab+' robot'+(ab>1?'s':'')+' trading for you':'Robots that pick and trade coins by themselves'}</div></div><span class="arr">›</span></a>
    ${ab||killed?`<div class="li"><div><div class="k">${S.paused?'Robots are paused':'Pause robots'}</div><div class="d">They keep what they already bought</div></div><button id="pauseBtn">${S.paused?'Resume':'Pause'}</button></div>
    <div class="li"><div><div class="k">Emergency stop</div><div class="d">${killed?'On: robots open no new trades':'Stops every robot from buying'}</div></div><button id="killBtn" class="${killed?'':'btn-red'}">${killed?'Reset':'Stop'}</button></div>`:''}</div>
+  <h2 class="h2">Login</h2>
+  <div class="card">
+   <div class="li"><div><div class="k">Passcode</div><div class="d">${P?.pin?'On · asked every time you open Nexus':'Not set'}</div></div><button id="pinChg">${P?.pin?'Change':'Set up'}</button></div>
+   ${P?.pin?'<div class="li"><div><div class="k">Lock Nexus now</div><div class="d">Also locks by itself after 15 minutes</div></div><button id="lockNow">Lock</button></div>':''}</div>
   <h2 class="h2">Profile</h2>
   <div class="card" style="padding:16px;display:grid;gap:14px">
    <label class="fld">Your name<input id="pName" maxlength="40" value="${esc(P?.name||claudeName)}"></label>
@@ -540,6 +556,8 @@ function rMe(full){
   $('pSave').onclick=()=>{const n=$('pName').value.trim();if(!n){$('pMsg').textContent='Enter a name.';return}P={...(P||{created:Date.now()}),name:n,color:P?.color||m.color};saveProfile();$('pMsg').textContent='Saved.';render(true)};
   el.querySelectorAll('[data-col]').forEach(b=>b.onclick=()=>{P={...(P||{created:Date.now(),name:m.name}),color:b.dataset.col};saveProfile();render(true)});
   $('quote').onchange=e=>{S.set.quote=e.target.value;save();render(true)};
+  $('pinChg').onclick=()=>showLock(P?.pin?'enter':'new',P?.pin?'new':null);
+  if($('lockNow'))$('lockNow').onclick=()=>{try{sessionStorage.removeItem(UNL)}catch(e){}showLock('enter')};
   if($('confBtn'))$('confBtn').onclick=()=>requireLive(()=>render(true));
   if($('pauseBtn'))$('pauseBtn').onclick=()=>{S.paused=!S.paused;save();render(true)};
   if($('killBtn'))$('killBtn').onclick=()=>{if(killed){S.killed=false;S.resetKill=Date.now();toast('Reset. Robots can trade again from the next check.')}else{S.killed=true;toast('Stopped. No robot buys anything until you reset it.')}save();render(true)}}
@@ -634,8 +652,50 @@ function rOnb(){
     if(ob.step===0){ob.name=$('obName').value.trim();if(!ob.name){$('obErr').textContent='Enter your name.';return}ob.step=1;rOnb();return}
     ob.confirm=$('obConf').value.trim();if(ob.confirm.toLowerCase()!==CONFIRM){$('obErr').textContent='Type the sentence exactly to continue.';return}
     P={name:ob.name,handle:'',color:ob.color,created:Date.now()};S.confirmed=true;S.confirmText=ob.confirm;
-    await saveProfile();save();$('onb').classList.remove('on');location.hash='#home';render(true)};
+    await saveProfile();save();$('onb').classList.remove('on');location.hash='#home';render(true);showLock('new')};
   setTimeout(()=>$('obBody').querySelector('input')?.focus(),60)}
+
+/* ================= login (passcode) ================= */
+const UNL='nexus-unlocked',IDLE=15*60e3;let lk=null,lastAct=Date.now();
+const lockMark=`<span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#03130c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-6 4 4 7-9"/></svg></span>`;
+async function hashPin(salt,code){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt+':'+code));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+const unlockedRecently=()=>{try{return Date.now()-(+sessionStorage.getItem(UNL)||0)<IDLE}catch(e){return false}};
+function showLock(mode,after){lk={mode,after,code:'',first:'',tries:0,until:0,msg:'',ask:false};$('lock').classList.add('on');rLock()}
+function unlock(){lk=null;lastAct=Date.now();try{sessionStorage.setItem(UNL,Date.now())}catch(e){}$('lock').classList.remove('on');render(true)}
+function rLock(){if(!lk)return;const m=me();
+  if(lk.ask){$('lkBody').innerHTML=`${lockMark}<h1>Reset your passcode?</h1><p>You're signed in with Claude as <b style="color:var(--ink)">${esc(claudeName||m.name)}</b>, so you can choose a new passcode now.</p>
+    <div class="lk-foot" style="width:100%"><button class="big go" id="lkReset">Choose a new passcode</button><button class="big ghost" id="lkCancel">Cancel</button></div>`;
+    $('lkReset').onclick=()=>showLock('new');$('lkCancel').onclick=()=>{lk.ask=false;rLock()};return}
+  const T={enter:[`Welcome back, ${m.first}`,'Enter your passcode'],new:['Create a passcode','Pick 4 numbers you will remember. You use them to open Nexus.'],confirm:['Type it again','Just to be sure.']}[lk.mode];
+  const wait=lk.until>Date.now();
+  $('lkBody').innerHTML=`${lockMark}<h1>${esc(T[0])}</h1><p>${esc(T[1])}</p>
+   <div class="pins" id="pins">${[0,1,2,3].map(i=>`<i class="${i<lk.code.length?'on':''}"></i>`).join('')}</div>
+   <div class="lk-msg ${lk.msgOk?'up':'down'}" id="lkMsg">${esc(wait?`Too many tries. Wait ${Math.ceil((lk.until-Date.now())/1000)} seconds.`:lk.msg)}</div>
+   <div class="pad">${[1,2,3,4,5,6,7,8,9].map(d=>`<button data-d="${d}" ${wait?'disabled':''}>${d}</button>`).join('')}<span></span><button data-d="0" ${wait?'disabled':''}>0</button><button class="nb" data-d="del" aria-label="Delete">⌫</button></div>
+   <div class="lk-foot">${lk.mode==='enter'&&!lk.after?`<button class="linkb" id="lkForgot">Forgot passcode?</button>`:''}${lk.after||(lk.mode!=='enter'&&P?.pin)?`<button class="linkb" id="lkClose" style="color:var(--mute)">Cancel</button>`:''}<span class="small">Signed in with Claude${claudeName?' as '+esc(claudeName):''}</span></div>`;
+  $('lkBody').querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>press(b.dataset.d));
+  if($('lkForgot'))$('lkForgot').onclick=()=>{lk.ask=true;rLock()};
+  if($('lkClose'))$('lkClose').onclick=unlock;
+  if(wait)setTimeout(()=>lk&&rLock(),1000)}
+function press(d){if(!lk||lk.ask||lk.until>Date.now()||lk.busy)return;
+  if(d==='del'){lk.code=lk.code.slice(0,-1);lk.msg='';rLock();return}
+  if(lk.code.length>=4)return;lk.code+=d;lk.msg='';rLock();if(lk.code.length===4)setTimeout(submitPin,120)}
+function bad(msg){lk.code='';lk.msg=msg;lk.msgOk=false;rLock();$('pins')?.classList.add('shake');try{navigator.vibrate?.(80)}catch(e){}}
+async function submitPin(){if(!lk)return;const code=lk.code;lk.busy=true;
+  try{
+    if(lk.mode==='enter'){const pin=P?.pin;const ok=pin&&await hashPin(pin.salt,code)===pin.hash;lk.busy=false;
+      if(ok){if(lk.after){showLock(lk.after);return}unlock();return}
+      lk.tries++;if(lk.tries>=5){lk.tries=0;lk.until=Date.now()+30e3}bad('Wrong passcode. Try again.');return}
+    if(lk.mode==='new'){lk.busy=false;lk.first=code;lk.code='';lk.mode='confirm';lk.msg='';rLock();return}
+    if(lk.mode==='confirm'){if(code!==lk.first){lk.busy=false;lk.mode='new';lk.first='';bad("Those didn't match. Pick again.");return}
+      const salt=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,'0')).join('');
+      P={...(P||{created:Date.now(),name:me().name}),pin:{salt,hash:await hashPin(salt,code),set:Date.now()}};await saveProfile();lk.busy=false;toast('Passcode saved.');unlock()}
+  }catch(e){lk.busy=false;bad('Something went wrong. Try again.')}}
+addEventListener('keydown',e=>{if(!lk||!$('lock').classList.contains('on'))return;if(/^[0-9]$/.test(e.key))press(e.key);else if(e.key==='Backspace')press('del')});
+['pointerdown','keydown','scroll'].forEach(ev=>addEventListener(ev,()=>{if(!lk){lastAct=Date.now();try{sessionStorage.setItem(UNL,Date.now())}catch(e){}}},{passive:true}));
+setInterval(()=>{if(!lk&&P?.pin&&Date.now()-lastAct>IDLE){closeFlow();showLock('enter')}},30e3);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!lk&&P?.pin&&!unlockedRecently()){closeFlow();showLock('enter')}});
+function lockGate(){if(lk||!P)return;$('lock').classList.toggle('on',false);if(!P.pin)showLock('new');else if(!unlockedRecently())showLock('enter')}
 
 /* ================= boot ================= */
 let rzT;addEventListener('resize',()=>{clearTimeout(rzT);rzT=setTimeout(()=>render(true),150)});
@@ -646,9 +706,9 @@ let cacheT;const cacheIt=()=>{clearTimeout(cacheT);cacheT=setTimeout(()=>LS.set(
   try{db=await claude.use('db')}catch(e){}
   try{user=await claude.use('user')}catch(e){}
   if(user){try{isOwner=(await user.isOwner())??true}catch(e){}try{const m=await user.me();claudeName=m?.name||''}catch(e){}}
-  if(!db){$('obBody').innerHTML=`<div style="margin-top:40%"><h1>Sign in to use Nexus</h1><p>Open Nexus on claude.ai while signed in. Your account and trades are stored with your Claude account.</p></div>`;$('onb').classList.add('on');return}
-  if(!isOwner){$('obBody').innerHTML=`<div style="margin-top:40%"><h1>This Nexus account is private</h1><p>It trades with its owner's Coinbase account, so only the owner can open it.</p></div>`;$('onb').classList.add('on');return}
-  const done=k=>{loaded[k]=true;if(loaded.settings&&loaded.profile&&!P){ob.name=claudeName.split(' ')[0]||'';rOnb();$('onb').classList.add('on')}render()};
+  if(!db){$('lock').classList.remove('on');$('obBody').innerHTML=`<div style="margin-top:40%"><h1>Sign in to use Nexus</h1><p>Open Nexus on claude.ai while signed in. Your account and trades are stored with your Claude account.</p></div>`;$('onb').classList.add('on');return}
+  if(!isOwner){$('lock').classList.remove('on');$('obBody').innerHTML=`<div style="margin-top:40%"><h1>This Nexus account is private</h1><p>It trades with its owner's Coinbase account, so only the owner can open it.</p></div>`;$('onb').classList.add('on');return}
+  const done=k=>{loaded[k]=true;if(loaded.settings&&loaded.profile){if(!P){$('lock').classList.remove('on');ob.name=claudeName.split(' ')[0]||'';rOnb();$('onb').classList.add('on')}else lockGate()}render()};
   const fail=e=>toast('Could not load your data: '+(e.message||e.code));
   db.doc('nexus/profile').onSnapshot(sn=>{if(sn.metadata?.fromCache&&!sn.exists)return;P=sn.exists?sn.data():null;if(P)$('onb').classList.remove('on');done('profile')},fail);
   db.doc('nexus/settings').onSnapshot(sn=>{if(sn.metadata?.fromCache&&!sn.exists)return;if(sn.exists&&!dirty&&!saving){const d=sn.data();S={...DEF,...d,set:{...DEF.set,...(d.set||{})},bots:JSON.parse(JSON.stringify(d.bots||{})),orders:[...(d.orders||[])]}}done('settings')},fail);
