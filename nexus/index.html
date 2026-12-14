@@ -324,8 +324,28 @@ let toastT;function toast(t){const el=$('toast');el.textContent=t;el.classList.a
 
 const blocked=()=>(ST?.log||[]).some(l=>/Enhanced Controls/i.test(l));
 const offline=()=>ST&&Date.now()-ST.updated>2.5*3600e3;
-const cashOf=c=>(ST?.balances||[]).filter(b=>b.cur===c).reduce((a,b)=>a+(+b.val||0),0);
-const cashKnown=()=>Array.isArray(ST?.balances)&&!blocked();
+let LB=null;
+const FIAT={USD:'$',USDC:'$',GBP:'£',EUR:'€'},FIATN={USD:'US dollars',USDC:'USD Coin',GBP:'British pounds',EUR:'euros'};
+const lbFresh=()=>!!(LB&&Array.isArray(LB.bal)&&(!ST||LB.t>=ST.updated||!Array.isArray(ST.balances)));
+const bals=()=>lbFresh()?LB.bal:ST?.balances;
+const balTime=()=>lbFresh()?LB.t:ST?.updated;
+const cashOf=c=>(bals()||[]).filter(b=>b.cur===c).reduce((a,b)=>a+(+b.val||0),0);
+const cashKnown=()=>Array.isArray(bals())&&(lbFresh()||!blocked());
+const fiatList=()=>(bals()||[]).filter(b=>FIAT[b.cur]&&+b.val>0);
+const mainFiat=()=>{const f=fiatList();return f.find(b=>b.cur===S.set.quote)||f[0]||{cur:S.set.quote,val:0}};
+const money=(v,cur)=>(v<0?'-':'')+(FIAT[cur]||'')+Math.abs(+v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+(FIAT[cur]?'':' '+cur);
+let lbBusy=false;
+async function liveBalance(){if(lbBusy)return;lbBusy=true;
+  try{const mcp=await claude.use('mcp');if(!mcp)return;
+    const r=await mcp.callTool('composio','COMPOSIO_MULTI_EXECUTE_TOOL',{tools:[{tool_slug:'COINBASE_AGENTS_MCP_COINBASE_BALANCE',arguments:{show_zero:false}}],sync_response_to_workbench:false,thought:'Read the Nexus user\'s Coinbase balances to show them in the app (read only).',current_step:'READ_BALANCE'},{cache:false});
+    let p=r.payload;if(typeof p==='string'){try{p=JSON.parse(p)}catch(e){}}
+    const find=(x,d=0)=>{if(!x||typeof x!=='object'||d>12)return null;if(Array.isArray(x.accounts))return x.accounts;for(const v of Object.values(x)){const h=find(v,d+1);if(h)return h}return null};
+    const ac=find(p);if(!ac)throw{code:'no_data'};
+    LB={t:Date.now(),bal:ac.map(a=>({cur:String(a.currency||a.available_balance?.currency||''),val:+(a.available_balance?.value??a.available_balance??0)||0})).filter(b=>b.cur&&b.val>0)};
+    LS.set('nexus-lb',LB);lbErr=null}
+  catch(e){lbErr=e?.code||'error'}
+  finally{lbBusy=false;render()}}
+let lbErr=null;
 const price=c=>MK.coins?.[c]?.price;
 const activeBots=()=>Object.entries(S.bots).filter(([,b])=>b.active);
 const today=m=>m?`${m.chg24>=0?'Up':'Down'} ${Math.abs(m.chg24*100).toFixed(1)}% today`:'';
@@ -377,8 +397,10 @@ function rHome(){
   const h=new Date().getHours();$('hDate').textContent=new Date().toLocaleDateString([], {weekday:'long',month:'long',day:'numeric'});
   $('hName').textContent=`${h<12?'Good morning':h<18?'Good afternoon':'Good evening'}, ${me().first}`;
   const q=S.set.quote;
-  $('cash').textContent=cashKnown()?usd(cashOf(q)):'—';
-  $('cashSub').textContent=cashKnown()?`Ready to trade (${q}) · checked ${ago(ST.updated)}`:blocked()?'Coinbase is blocking Nexus right now':'Checking your Coinbase account…';
+  const mf=mainFiat(),others=fiatList().filter(b=>b.cur!==mf.cur);
+  $('cash').textContent=cashKnown()?money(mf.val,mf.cur):'—';
+  $('cashSub').textContent=cashKnown()?`${mf.cur!==q?'In '+(FIATN[mf.cur]||mf.cur)+' ('+mf.cur+')':'Ready to trade ('+q+')'}${others.length?' · plus '+others.map(b=>money(b.val,b.cur)).join(', '):''} · checked ${ago(balTime())}`
+    :lbErr==='needs_reauth'||lbErr==='server_not_connected'?'Reconnect Composio in claude.ai Settings → Connectors to see your balance':blocked()?'Coinbase is blocking Nexus right now':'Checking your Coinbase account…';
   const its=myItems(),run=[...its.filter(i=>i.k==='live').map(i=>i.x),...robotX()].map(x=>({x,s:xState(x)})).filter(r=>r.s.run);
   const inv=run.reduce((a,r)=>a+r.s.val,0),pl=run.reduce((a,r)=>a+r.s.pl,0),wait=its.filter(i=>i.k==='wait');
   $('intr').innerHTML=(run.length?`<span>In trades <b>${usd(inv)}</b></span><span>Profit now <b class="${pl>=0?'up':'down'}">${pl>=0?'+':'-'}${usd(Math.abs(pl))}</b></span>`:'')+(wait.length?`<span>Waiting to buy <b>${usd(wait.reduce((a,i)=>a+i.o.amount,0))}</b></span>`:'');
@@ -387,7 +409,7 @@ function rHome(){
   $('homeTrades').innerHTML=rows.length?`<div class="sec-h h2"><span>Your trades</span><a href="#mine" style="font-size:16px">See all ›</a></div><div class="card">${rows.join('')}</div>`:'';
   const al=[];
   if(blocked())al.push(`<div class="alert red">${warnI}<div><b>Coinbase is blocking trades</b><span class="small">Turn off Enhanced Controls in Composio so the bot can trade. <a href="${COMPOSIO}">Open settings</a></span></div></div>`);
-  else if(cashKnown()&&cashOf(q)<1)al.push(`<div class="alert">${warnI}<div><b>Add money to start</b><span class="small">Your Coinbase account has no ${esc(q)} cash yet. Add some, and it shows up here within the hour. <a href="${CB}">Open Coinbase</a></span></div></div>`);
+  else if(cashKnown()&&!fiatList().length)al.push(`<div class="alert">${warnI}<div><b>Add money to start</b><span class="small">Your Coinbase account has no ${esc(q)} cash yet. Add some, and it shows up here within the hour. <a href="${CB}">Open Coinbase</a></span></div></div>`);
   if(offline())al.push(`<div class="alert">${warnI}<div><b>The bot hasn't checked in for ${esc(ago(ST.updated).replace(' ago',''))}</b><span class="small">Open the "Nexus trading bot (hourly)" scheduled task in Claude and check it's turned on.</span></div></div>`);
   $('alerts').innerHTML=al.join('');
   $('tiles').innerHTML=COINS.map(c=>{const m=MK.coins?.[c];return`<button class="tile" data-buy="${c}">${coinIco(c,44)}<span class="nm">${esc(coinName(c))}</span><span class="p">${m?px(m.price):'—'}</span><span class="c ${m?(m.chg24>=0?'up':'down'):'small'}">${m?today(m):'Loading price'}</span>${m?spark(m.spark,120,36):''}<span class="buy">Buy ›</span></button>`}).join('');
@@ -437,7 +459,8 @@ function rFlow(){
   amtNote();rPlan()}
 function amtNote(){if(!F)return;const n=$('fCash'),a=+F.amt||0,ok=cashKnown(),c=cashOf(S.set.quote);
   document.querySelectorAll('.chips button').forEach(b=>b.classList.toggle('cur',+b.dataset.amt===a));
-  n.innerHTML=a<1?'<span class="small">Enter at least $1.</span>':ok&&a>c?`<span style="color:var(--warn)">You only have ${usd(c)} on Coinbase. Pick less, or <a href="${CB}" class="up">add money</a>.</span>`:ok?`<span class="small">You have ${usd(c)} on Coinbase.</span>`:'<span class="small">We check your Coinbase cash every hour.</span>'}
+  const mf=mainFiat();
+  n.innerHTML=a<1?'<span class="small">Enter at least $1.</span>':ok&&a>c&&mf.cur!==S.set.quote&&mf.val>0?`<span style="color:var(--warn)">Your cash is ${money(mf.val,mf.cur)} in ${FIATN[mf.cur]||mf.cur}. Nexus buys with ${FIATN[S.set.quote]||S.set.quote}, so this trade can't go through.</span>`:ok&&a>c?`<span style="color:var(--warn)">You only have ${usd(c)} on Coinbase. Pick less, or <a href="${CB}" class="up">add money</a>.</span>`:ok?`<span class="small">You have ${usd(c)} on Coinbase.</span>`:'<span class="small">We check your Coinbase cash every hour.</span>'}
 function rPlan(){const el=$('fPlan');if(!F||!el)return;const p=price(F.coin),a=+F.amt||0,pl=plan();let h='';
   if(F.mode==='ai'&&!pl)h=`<div class="aiplan"><div class="ap-h"><span class="st">✦</span><b>AI is choosing when to sell…</b><span class="mspin"></span></div><p class="ap-why">It's looking at how ${esc(coinName(F.coin))} has moved lately.</p></div>`;
   else{const tp=p*(1+pl.target/100),sp=p*(1-pl.stop/100),b=pl.stop/(pl.stop+pl.target)*100;
@@ -453,10 +476,10 @@ function rPlan(){const el=$('fPlan');if(!F||!el)return;const p=price(F.coin),a=+
    <button class="big go" data-act="place" ${!amtOk()||!pl?'disabled':''}>Let the bot trade</button>
    <p class="small center" style="margin:12px 0 0">The bot buys within about ${nextIn()} minutes, then Coinbase sells for you automatically. Amounts are before fees. Crypto can drop fast, so only use money you can spare.</p>`;
   el.innerHTML=h}
-function rWithdraw(){const q=S.set.quote,c=cashKnown()?cashOf(q):null,open=robotX().length+myItems().filter(i=>i.k==='live'&&xState(i.x).run).length;
+function rWithdraw(){const fl=cashKnown()?fiatList():null,open=robotX().length+myItems().filter(i=>i.k==='live'&&xState(i.x).run).length;
   return`<h2 style="font-size:28px">Withdraw to your bank</h2>
    <p class="small" style="font-size:16px;margin:8px 0 0">Your money is in your own Coinbase account. Only you can move it out, on Coinbase.</p>
-   ${c!=null?`<div class="plan" style="margin-top:16px"><div class="pr"><span class="k">Cash you can withdraw</span><b>${usd(c)}</b></div></div>`:''}
+   ${fl?`<div class="plan" style="margin-top:16px">${(fl.length?fl:[{cur:S.set.quote,val:0}]).map(b=>`<div class="pr"><span class="k">Cash you can withdraw${fl.length>1?' ('+esc(b.cur)+')':''}</span><b>${money(b.val,b.cur)}</b></div>`).join('')}</div>`:''}
    ${open?`<div class="alert" style="margin-top:12px">${warnI}<div><b>${open} trade${open>1?'s are':' is'} still running</b><span class="small">That money is in coins, not cash. It comes back as cash when Coinbase sells at the goal or the stop.</span></div></div>`:''}
    <ol class="wsteps">
     <li><span>Tap <b>Open Coinbase</b> below<small>Log in if it asks you to.</small></span></li>
@@ -489,7 +512,7 @@ $('shBody').addEventListener('click',e=>{
   else if(a==='usepick'){const k=F.pick;F=null;startFlow(k.coin,k)}});
 function place(){requireLive(()=>{if(!F)return;const p=price(F.coin),amt=Math.round((+F.amt||0)*100)/100,pl=plan();
   if(!p||!pl){toast('Not ready yet. Try again in a moment.');return}
-  if(!amtOk()){toast(amt<1?'Enter at least $1.':`You only have ${usd(cashOf(S.set.quote))} on Coinbase.`);return}
+  if(!amtOk()){toast(amt<1?'Enter at least $1.':(mainFiat().cur!==S.set.quote&&mainFiat().val>0?`Your cash is ${money(mainFiat().val,mainFiat().cur)}. Nexus can only buy with ${FIATN[S.set.quote]||S.set.quote}.`:`You only have ${money(cashOf(S.set.quote),S.set.quote)} on Coinbase.`));return}
   const o={id:'o'+Date.now(),coin:F.coin,side:'BUY',amount:amt,price:p,maxMove:3,stopPct:pl.stop,targetPct:pl.target,t:Date.now(),ai:F.mode==='ai',reason:F.mode==='ai'?String(pl.reason||'').slice(0,240):''};
   S.orders=[...S.orders,o].slice(-30);save();LS.set('nexus-amt',amt);F.placed=o;F.step='done';rFlow();render()})}
 function confetti(){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;const box=document.createElement('div');box.className='confetti';
@@ -550,7 +573,7 @@ function rMine(){
 function rMe(full){
   const el=$('meView');if(!full&&el.contains(document.activeElement))return;
   const m=me(),q=S.set.quote,ab=activeBots().length,killed=S.killed||ST?.killed;
-  const cb=blocked()?['r','Blocked: turn off Enhanced Controls']:cashKnown()?['','Connected · '+usd(cashOf(q))+' cash']:['w','Waiting for the next check'];
+  const cb=blocked()?['r','Blocked: turn off Enhanced Controls']:cashKnown()?['','Connected · '+money(mainFiat().val,mainFiat().cur)+' cash']:['w','Waiting for the next check'];
   const bot=!ST?['w','Starting up']:offline()?['r','Not running since '+ago(ST.updated)]:['','Checks every hour · last '+ago(ST.updated)];
   el.innerHTML=`<div class="prof">${avatar()}<div><h1>${esc(m.name)}</h1><div class="small">${m.handle?'@'+esc(m.handle):'Your Nexus account'}</div></div></div>
   <div class="card">
@@ -589,7 +612,7 @@ function rCopy(full){
   const top=$('copyTop');
   if(full||!top.contains(document.activeElement)){
     top.innerHTML=`<div class="card" style="padding:16px"><div class="g2"><label class="fld">Robots can use up to<span class="money"><input id="cCap" type="number" min="5" step="5" value="${S.set.cap}"></span></label><label class="fld">Most per robot trade<span class="money"><input id="cPer" type="number" min="5" step="5" value="${S.set.perTrade}"></span></label></div>
-     <p class="small" style="margin:10px 0 0">${cashKnown()?'You have '+usd(cashOf(S.set.quote))+' cash on Coinbase. ':''}These limits only apply to robots, and only when you copy one.</p></div>`;
+     <p class="small" style="margin:10px 0 0">${cashKnown()?'You have '+money(mainFiat().val,mainFiat().cur)+' cash on Coinbase. ':''}These limits only apply to robots, and only when you copy one.</p></div>`;
     $('cCap').onchange=e=>{S.set.cap=Math.max(5,+e.target.value||5);save();toast('Saved.')};
     $('cPer').onchange=e=>{S.set.perTrade=Math.max(5,+e.target.value||5);save();toast('Saved.')}}
   const R=BT.bots||{};
@@ -719,7 +742,7 @@ function lockGate(){if(lk||!P)return;$('lock').classList.toggle('on',false);if(!
 
 /* ================= boot ================= */
 let rzT;addEventListener('resize',()=>{clearTimeout(rzT);rzT=setTimeout(()=>render(true),150)});
-{const c=LS.get('nexus-cache');if(c&&c.MK)MK=c.MK;if(c&&c.ST)ST=c.ST}
+{const c=LS.get('nexus-cache');if(c&&c.MK)MK=c.MK;if(c&&c.ST)ST=c.ST;LB=LS.get('nexus-lb')}
 route();
 let cacheT;const cacheIt=()=>{clearTimeout(cacheT);cacheT=setTimeout(()=>LS.set('nexus-cache',{MK,ST}),1500)};
 (async()=>{
@@ -735,8 +758,10 @@ let cacheT;const cacheIt=()=>{clearTimeout(cacheT);cacheT=setTimeout(()=>LS.set(
   db.doc('nexus/market').onSnapshot(sn=>{if(sn.exists){MK=sn.data();cacheIt();render()}});
   db.doc('nexus/bots').onSnapshot(sn=>{if(sn.exists){BT=sn.data();render()}});
   db.doc('nexus/state').onSnapshot(sn=>{if(sn.exists){ST=sn.data();cacheIt();render()}});
-  getSample();
+  getSample();liveBalance();
 })();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(!LB||Date.now()-LB.t>60e3))liveBalance()});
+setInterval(()=>{if(document.visibilityState==='visible')liveBalance()},5*60e3);
 setInterval(()=>render(),60000);
 }
 </script>
