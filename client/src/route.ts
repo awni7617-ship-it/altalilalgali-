@@ -3,7 +3,7 @@
 //   /                          (no hash)
 //   /studio/<id>               #game-<id>
 //   /studio/<id>/thumbnails    #thumbs-<id>
-//   /settings, /settings/<tab> #settings, #settings-<tab>
+//   /settings, /settings/<tab> #prefs, #prefs-<tab>   (claude.ai keeps #settings for itself)
 //   /thumbnails                #thumbnails
 
 import { setStartPrompt, takeStartPromptLocal } from './local/api';
@@ -11,15 +11,15 @@ import { setStartPrompt, takeStartPromptLocal } from './local/api';
 const HASH_TO_PATH: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^#game-([\w-]+)$/, (m) => `/studio/${m[1]}`],
   [/^#thumbs-([\w-]+)$/, (m) => `/studio/${m[1]}/thumbnails`],
-  [/^#settings(?:-([a-z]+))?$/, (m) => (m[1] ? `/settings/${m[1]}` : '/settings')],
+  [/^#prefs(?:-([a-z]+))?$/, (m) => (m[1] ? `/settings/${m[1]}` : '/settings')],
   [/^#thumbnails$/, () => '/thumbnails'],
 ];
 
 const PATH_TO_HASH: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/studio\/([\w-]+)\/thumbnails\/?$/, (m) => `thumbs-${m[1]}`],
   [/^\/studio\/([\w-]+)/, (m) => `game-${m[1]}`],
-  [/^\/settings\/([a-z]+)/, (m) => `settings-${m[1]}`],
-  [/^\/settings\/?$/, () => 'settings'],
+  [/^\/settings\/([a-z]+)/, (m) => `prefs-${m[1]}`],
+  [/^\/settings\/?$/, () => 'prefs'],
   [/^\/thumbnails\/?$/, () => 'thumbnails'],
 ];
 
