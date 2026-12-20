@@ -36,6 +36,24 @@ interface Backend {
   getChat(id: string): Promise<ChatMessage[]>;
   putChat(id: string, messages: ChatMessage[]): Promise<void>;
   delChat(id: string): Promise<void>;
+  /** Small values (settings, thumbnail designs): a head record plus pieces. */
+  getKvHead(key: string): Promise<KvHead | null>;
+  putKvHead(key: string, head: KvHead): Promise<void>;
+  delKvHead(key: string): Promise<void>;
+  listKvHeads(prefix: string): Promise<KvHead[]>;
+  getKvPart(key: string, gen: string, i: number): Promise<string | null>;
+  putKvPart(key: string, gen: string, i: number, s: string): Promise<void>;
+  delKvPart(key: string, gen: string, i: number): Promise<void>;
+}
+
+interface KvHead {
+  key: string;
+  updatedAt: number;
+  size: number;
+  /** The value itself when it is small; otherwise it is in `parts` pieces of generation `gen`. */
+  v?: string;
+  gen?: string;
+  parts?: number;
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -91,6 +109,39 @@ class DbBackend implements Backend {
   delChat(id: string) {
     return this.chat(id).delete();
   }
+  private kv(key: string): DocRef {
+    return this.db.collection(`data/users/${this.uid}`).doc(`k-${key}`);
+  }
+  async getKvHead(key: string) {
+    const s = await this.kv(key).get();
+    return s.exists ? clone(s.data() as unknown as KvHead) : null;
+  }
+  putKvHead(key: string, head: KvHead) {
+    return this.kv(key).set(head as unknown as Record<string, unknown>);
+  }
+  delKvHead(key: string) {
+    return this.kv(key).delete();
+  }
+  async listKvHeads(prefix: string) {
+    const snap = await this.db.collection(`data/users/${this.uid}`).get();
+    return snap.docs
+      .filter((d) => d.exists && d.id.startsWith(`k-${prefix}`))
+      .map((d) => {
+        const h = clone(d.data() as unknown as KvHead);
+        delete h.v;
+        return h;
+      });
+  }
+  async getKvPart(key: string, gen: string, i: number) {
+    const s = await this.kv(key).collection('v').doc(`${gen}-${i}`).get();
+    return s.exists ? String(s.data()?.s ?? '') : null;
+  }
+  putKvPart(key: string, gen: string, i: number, s: string) {
+    return this.kv(key).collection('v').doc(`${gen}-${i}`).set({ s });
+  }
+  delKvPart(key: string, gen: string, i: number) {
+    return this.kv(key).collection('v').doc(`${gen}-${i}`).delete();
+  }
 }
 
 // ---- this browser ---------------------------------------------------------------------------
@@ -134,6 +185,38 @@ class LocalBackend implements Backend {
   }
   async delChat(id: string) {
     ls.remove(`zest.chat.${id}`);
+  }
+  // In this browser a value is kept whole: localStorage has no per-entry size limit.
+  private kvKeys(): string[] {
+    return ls.json<string[]>('zest.kvkeys', []);
+  }
+  async getKvHead(key: string) {
+    return ls.json<KvHead | null>(`zest.kv.${key}`, null);
+  }
+  async putKvHead(key: string, head: KvHead) {
+    ls.set(`zest.kv.${key}`, JSON.stringify(head));
+    const keys = this.kvKeys();
+    if (!keys.includes(key)) ls.set('zest.kvkeys', JSON.stringify([...keys, key]));
+  }
+  async delKvHead(key: string) {
+    ls.remove(`zest.kv.${key}`);
+    ls.set('zest.kvkeys', JSON.stringify(this.kvKeys().filter((k) => k !== key)));
+  }
+  async listKvHeads(prefix: string) {
+    return this.kvKeys()
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => ls.json<KvHead | null>(`zest.kv.${k}`, null))
+      .filter((h): h is KvHead => !!h)
+      .map(({ v: _v, ...h }) => h);
+  }
+  async getKvPart(key: string, gen: string, i: number) {
+    return ls.get(`zest.kvp.${key}.${gen}.${i}`);
+  }
+  async putKvPart(key: string, gen: string, i: number, s: string) {
+    ls.set(`zest.kvp.${key}.${gen}.${i}`, s);
+  }
+  async delKvPart(key: string, gen: string, i: number) {
+    ls.remove(`zest.kvp.${key}.${gen}.${i}`);
   }
 }
 
@@ -324,6 +407,57 @@ export const store = {
 
   saveChat(id: string, messages: ChatMessage[]): Promise<void> {
     return queue(`chat:${id}`, async () => (await backend()).putChat(id, slimChat(messages)));
+  },
+};
+
+// ---- small values ---------------------------------------------------------------------------------
+
+const KV_INLINE = 60_000;
+const KV_PIECE = 200_000;
+
+export const kv = {
+  async get<T = unknown>(key: string): Promise<T | null> {
+    const be = await backend();
+    const h = await be.getKvHead(key);
+    if (!h) return null;
+    if (h.v !== undefined) return JSON.parse(h.v) as T;
+    if (!h.gen || !h.parts) return null;
+    const pieces = await Promise.all(Array.from({ length: h.parts }, (_, i) => be.getKvPart(key, h.gen!, i)));
+    if (pieces.some((p) => p === null)) throw new Error('Part of this item could not be read. Try again in a moment.');
+    return JSON.parse(pieces.join('')) as T;
+  },
+
+  put(key: string, value: unknown): Promise<void> {
+    return queue(`kv:${key}`, async () => {
+      const be = await backend();
+      const json = JSON.stringify(value);
+      const old = await be.getKvHead(key).catch(() => null);
+      let head: KvHead;
+      if (json.length <= KV_INLINE) head = { key, updatedAt: Date.now(), size: json.length, v: json };
+      else {
+        const gen = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        const pieces: string[] = [];
+        for (let i = 0; i < json.length; i += KV_PIECE) pieces.push(json.slice(i, i + KV_PIECE));
+        await Promise.all(pieces.map((p, i) => be.putKvPart(key, gen, i, p)));
+        head = { key, updatedAt: Date.now(), size: json.length, gen, parts: pieces.length };
+      }
+      await be.putKvHead(key, head);
+      if (old?.gen && old.parts && old.gen !== head.gen) for (let i = 0; i < old.parts; i++) void be.delKvPart(key, old.gen, i).catch(() => undefined);
+    });
+  },
+
+  del(key: string): Promise<void> {
+    return queue(`kv:${key}`, async () => {
+      const be = await backend();
+      const old = await be.getKvHead(key).catch(() => null);
+      await be.delKvHead(key);
+      if (old?.gen && old.parts) for (let i = 0; i < old.parts; i++) void be.delKvPart(key, old.gen, i).catch(() => undefined);
+    });
+  },
+
+  async list(prefix: string): Promise<{ key: string; updatedAt: number; size: number }[]> {
+    const heads = await (await backend()).listKvHeads(prefix);
+    return heads.map((h) => ({ key: h.key, updatedAt: h.updatedAt, size: h.size })).sort((a, b) => b.updatedAt - a.updatedAt);
   },
 };
 

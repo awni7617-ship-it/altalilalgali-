@@ -242,6 +242,8 @@ export interface Settings {
   effort?: string;
   lastProjectId?: string;
   sendSnapshot?: boolean;
+  /** Skill preferences (see shared/skills); normalized when read. */
+  skills?: unknown;
 }
 
 const settingsFile = path.join(DATA_DIR, 'settings.json');
@@ -286,4 +288,36 @@ export function setRobloxTokens(t: RobloxTokens | undefined) {
       /* not supported on this platform */
     }
   }
+}
+
+// --- small JSON values (thumbnail designs and the like) -----------------------------------
+
+const KV = path.join(DATA_DIR, 'kv');
+export const validKvKey = (k: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(k);
+const kvFile = (k: string) => path.join(KV, `${k}.json`);
+
+export function kvGet(key: string): unknown {
+  return validKvKey(key) ? readJson<{ value?: unknown }>(kvFile(key), {}).value ?? null : null;
+}
+
+export function kvPut(key: string, value: unknown) {
+  if (!validKvKey(key)) throw new Error('Bad key');
+  fs.mkdirSync(KV, { recursive: true });
+  atomicWrite(kvFile(key), JSON.stringify({ value }));
+}
+
+export function kvDel(key: string) {
+  if (validKvKey(key)) fs.rmSync(kvFile(key), { force: true });
+}
+
+export function kvList(prefix: string): { key: string; updatedAt: number; size: number }[] {
+  if (!fs.existsSync(KV)) return [];
+  return fs
+    .readdirSync(KV)
+    .filter((f) => f.endsWith('.json') && f.startsWith(prefix))
+    .map((f) => {
+      const st = fs.statSync(path.join(KV, f));
+      return { key: f.slice(0, -5), updatedAt: st.mtimeMs, size: st.size };
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { CLASSES, ENUMS, isScript, type PropDef } from '@shared/classes';
 import { coerceValue, pathOf, resolveRef } from '@shared/doc';
 import { effectiveProps } from '@shared/rbxlx';
+import { colorSeqText, numberSeqText } from '@shared/sequences';
 import type { Inst, PropValue } from '@shared/types';
 import { editor, useDocVersion, useEditorUI } from './editor';
 import { ClassIcon } from './icons';
@@ -28,10 +29,10 @@ function display(d: PropDef, v: PropValue): string {
       return (v as number[]).map(fmt).join(', ');
     case 'NumberRange':
       return (v as number[]).map(fmt).join(' ');
-    case 'ColorSequence': {
-      const a = v as number[];
-      return a.length >= 6 ? `${hex(a.slice(0, 3))} → ${hex(a.slice(3, 6))}` : hex(a);
-    }
+    case 'ColorSequence':
+      return colorSeqText(v, hex);
+    case 'NumberSequence':
+      return numberSeqText(v);
     case 'float':
     case 'double':
       return fmt(v as number);

@@ -7,9 +7,10 @@
 import { brief, runTool, TOOL_SPECS, treeText, type ToolHost } from '@shared/aitools';
 import { newId, pathOf, type Tx } from '@shared/doc';
 import { systemPrompt } from '@shared/prompt';
+import { attachedSkillsText, pickSkills, READ_SKILL_SPEC, readSkill, skillCatalog, type Skill, type SkillPrefs } from '@shared/skills';
 import type { ChatMessage, ChatPart } from '@shared/types';
 import { editor, emitAIEvent, useEditorUI } from '../studio/editor';
-import { activeRuns, aiSettings, LOCAL_MODELS } from './api';
+import { activeRuns, loadSettings, LOCAL_MODELS } from './api';
 import { use, type Sample, type SampleError, type SampleOptions, type SampleTool, type Turn } from './runtime';
 import { store } from './store';
 
@@ -20,6 +21,8 @@ interface RunBody {
   /** Base64 JPEG of the viewport. */
   image?: string;
   selection?: string[];
+  /** Skill ids picked for this message. */
+  skills?: string[];
 }
 
 const TIERS = new Set(['default', 'complex', 'quick']);
@@ -34,7 +37,37 @@ function jpegBlob(b64: string): Blob {
   const s = atob(b64);
   const bytes = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
-  return new Blob([bytes], { type: 'image/jpeg' });
+  return new Blob([bytes], { type: b64.startsWith('iVBOR') ? 'image/png' : 'image/jpeg' });
+}
+
+/** One answer with no tools: the thumbnail designer asks for a JSON layout this way. */
+export async function askOnce(body: { prompt: string; system?: string; image?: string; model?: string }): Promise<{ text: string; model: string }> {
+  const sample = await use<Sample>('sample');
+  if (!sample) throw new Error('Claude isn’t available in this view. Open this page on claude.ai while signed in.');
+  const settings = await loadSettings();
+  const model = (body.model || settings.model || 'default').trim();
+  const limits = await sample.limits().catch(() => null);
+  const img = body.image?.replace(/^data:image\/\w+;base64,/, '');
+  const images = img && limits?.images ? [jpegBlob(img)].filter((b) => b.size <= limits.images!.maxInputBytes) : [];
+  const opts: SampleOptions = { cache: false, images: images.length ? images : undefined };
+  if (TIERS.has(model)) opts.modelTier = model as SampleOptions['modelTier'];
+  else {
+    opts.model = model;
+    opts.modelTier = /opus/i.test(model) ? 'complex' : 'default';
+  }
+  const turns: Turn[] = body.system
+    ? [
+        { role: 'user', content: `${body.system}\n(Those are your standing instructions.)` },
+        { role: 'assistant', content: 'Understood.' },
+        { role: 'user', content: body.prompt },
+      ]
+    : [{ role: 'user', content: body.prompt }];
+  try {
+    const res = await sample(turns, opts);
+    return { text: res.text, model: res.modelApplied ? modelLabel(res.modelApplied) : (TIER_LABEL[res.modelTierApplied ?? 'default'] ?? 'Claude') };
+  } catch (err) {
+    throw new Error(friendly((err ?? {}) as SampleError));
+  }
 }
 
 /** A past assistant reply as plain text for the conversation Claude sees. */
@@ -66,7 +99,7 @@ function gameContext(projectName: string, selection: string[], treeLines: number
 
 const bytes = (turns: Turn[]) => turns.reduce((n, t) => n + new TextEncoder().encode(t.content).length, 0);
 
-function friendly(e: SampleError): string {
+export function friendly(e: SampleError): string {
   switch (e.code) {
     case 'not_granted':
       return 'This page isn’t allowed to use Claude, so it can’t build for you. Reload the page and choose Allow when claude.ai asks.';
@@ -100,18 +133,29 @@ function friendly(e: SampleError): string {
 export async function startRun(projectId: string, body: RunBody): Promise<{ runId: string }> {
   const sample = await use<Sample>('sample');
   if (!sample) throw new Error('Claude isn’t available in this view. Open this page on claude.ai while signed in.');
-  const settings = aiSettings();
+  const settings = await loadSettings();
   const model = (body.model || settings.model || 'default').trim();
   const runId = `ai-${newId()}`;
   const history = await store.loadChat(projectId);
+  const picked = pickSkills(body.prompt, settings.skills, body.skills);
   const userMsg: ChatMessage = { id: newId(), role: 'user', ts: Date.now(), text: body.prompt, image: !!body.image };
-  const assistant: ChatMessage = { id: newId(), role: 'assistant', ts: Date.now(), parts: [], model: modelLabel(model), tx: runId };
+  const assistant: ChatMessage = {
+    id: newId(),
+    role: 'assistant',
+    ts: Date.now(),
+    parts: [],
+    model: modelLabel(model),
+    tx: runId,
+    skills: picked.skills.length ? picked.skills.map((s) => s.name) : undefined,
+  };
   const ctl = new AbortController();
   activeRuns.set(projectId, () => ctl.abort());
   // Events carry copies: the panel keeps its own state.
   emitAIEvent({ kind: 'start', runId, user: { ...userMsg }, assistant: { ...assistant, parts: [] } });
   void store.saveChat(projectId, [...history, userMsg]).catch(() => undefined);
-  void run({ sample, projectId, body, model, history, userMsg, assistant, ctl }).finally(() => activeRuns.delete(projectId));
+  void run({ sample, projectId, body, model, history, userMsg, assistant, ctl, prefs: settings.skills, skills: picked.skills }).finally(() =>
+    activeRuns.delete(projectId),
+  );
   return { runId };
 }
 
@@ -124,8 +168,11 @@ async function run(r: {
   userMsg: ChatMessage;
   assistant: ChatMessage;
   ctl: AbortController;
+  prefs: SkillPrefs;
+  /** Skill guides attached to this message. */
+  skills: Skill[];
 }) {
-  const { sample, projectId, body, model, assistant, ctl } = r;
+  const { sample, projectId, body, model, assistant, ctl, prefs } = r;
   const parts = assistant.parts!;
   const started = Date.now();
   let changed = false;
@@ -162,14 +209,15 @@ async function run(r: {
   /** Run one tool call from Claude, showing it in the chat. */
   const call = (name: string, input: unknown): string => {
     if (ctl.signal.aborted) throw new Error('Stopped by the user.');
-    if (!gameOpen()) throw new Error('The game was closed, so nothing was changed. Tell the user to reopen it.');
+    const isSkill = name === READ_SKILL_SPEC.name;
+    if (!isSkill && !gameOpen()) throw new Error('The game was closed, so nothing was changed. Tell the user to reopen it.');
     const id = newId();
     const part: ChatPart & { type: 'tool' } = { type: 'tool', id, name, input };
     parts.push(part);
     toolCalls++;
     emitAIEvent({ kind: 'tool', id, name, input });
     try {
-      const result = runTool(host, name, input);
+      const result = isSkill ? readSkill(prefs, input) : runTool(host, name, input);
       part.ok = true;
       part.result = result.slice(0, 1500);
       emitAIEvent({ kind: 'tool_result', id, ok: true, result: part.result });
@@ -187,10 +235,17 @@ async function run(r: {
     const limits = await sample.limits().catch(() => null);
     const images = body.image && limits?.images ? [jpegBlob(body.image)].filter((b) => b.size <= limits.images!.maxInputBytes) : [];
     const canUseTools = !!limits?.tools;
-    const specs = TOOL_SPECS.slice(0, limits?.tools?.maxCount ?? TOOL_SPECS.length);
+    const maxTools = limits?.tools?.maxCount ?? TOOL_SPECS.length + 1;
+    const specs = TOOL_SPECS.slice(0, Math.max(1, maxTools - 1));
+    // Claude can load any other skill guide itself (when tools are available).
+    const withSkillTool = canUseTools && maxTools > specs.length;
+    const catalog = withSkillTool ? skillCatalog(prefs) : '';
 
     // Standing instructions, then the conversation so far, then this message with the game state.
-    const rules: Turn = { role: 'user', content: `${systemPrompt('browser')}\n(Those are your standing instructions. The conversation follows.)` };
+    const rules: Turn = {
+      role: 'user',
+      content: `${systemPrompt('browser')}${catalog ? `\n\n${catalog}` : ''}\n(Those are your standing instructions. The conversation follows.)`,
+    };
     const past: Turn[] = [];
     for (const m of r.history.slice(-16)) {
       if (m.role === 'user' && m.text?.trim()) past.push({ role: 'user', content: m.text });
@@ -203,7 +258,15 @@ async function run(r: {
           .join('\n')}`
       : '';
     let treeLines = 350;
-    const build = () => [rules, ...past, { role: 'user' as const, content: body.prompt + gameContext(host.name, body.selection ?? [], treeLines, images.length > 0) + jsonRules }];
+    let skillBudget = 60000;
+    const build = () => [
+      rules,
+      ...past,
+      {
+        role: 'user' as const,
+        content: body.prompt + attachedSkillsText(r.skills, skillBudget) + gameContext(host.name, body.selection ?? [], treeLines, images.length > 0) + jsonRules,
+      },
+    ];
     let turns = build();
     const max = (limits?.maxPromptBytes ?? 262144) * 0.92;
     while (bytes(turns) > max && past.length) {
@@ -212,6 +275,7 @@ async function run(r: {
     }
     if (bytes(turns) > max) {
       treeLines = 80;
+      skillBudget = 12000;
       turns = build();
     }
 
@@ -224,7 +288,7 @@ async function run(r: {
     if (r.body.effort && EFFORTS.has(r.body.effort)) opts.effort = r.body.effort as SampleOptions['effort'];
 
     if (!jsonMode) {
-      const tools: SampleTool[] = specs.map((s) => ({
+      const tools: SampleTool[] = [...specs, ...(withSkillTool ? [READ_SKILL_SPEC] : [])].map((s) => ({
         name: s.name,
         description: s.description,
         inputSchema: s.inputSchema,

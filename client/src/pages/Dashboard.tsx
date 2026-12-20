@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectMeta } from '@shared/types';
 import { api, timeAgo, type AuthStatus, type ClaudeStatus } from '../api';
+import { AppHeader } from '../components/AppHeader';
 import { ConnectorDialog } from '../components/Modal';
 import { askConfirm, askText } from '../components/Dialogs';
 import { fileBase, saveTextFile } from '../lib/files';
@@ -16,7 +17,7 @@ const TEMPLATE_ART: Record<string, string> = {
   empty: 'linear-gradient(160deg,#3a3f4b 0%,#23262d 100%)',
 };
 
-export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to: string) => void }) {
+export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: string; navigate: (to: string) => void }) {
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [templates, setTemplates] = useState<{ id: string; name: string; desc: string }[]>([]);
   const [claude, setClaude] = useState<ClaudeStatus | null>(null);
@@ -90,12 +91,7 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
         if (f) void importFile(f);
       }}
     >
-      <header className="dash-head">
-        <div className="brand">
-          <span className="logo">Z</span>
-          <span className="brand-name">Zest Studio</span>
-        </div>
-        <span className="grow" />
+      <AppHeader path={path} navigate={navigate}>
         <span className={`pill ${claudeReady ? 'ok' : 'bad'}`} title={claude?.message}>
           <span className="dot" />
           {claude === null
@@ -125,7 +121,7 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
             <Glyph name="logout" size={15} />
           </button>
         </div>}
-      </header>
+      </AppHeader>
 
       <main className="dash-main">
         <section className="hero">
@@ -217,7 +213,7 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
           ) : (
             <div className="projects">
               {shown.map((p) => (
-                <ProjectCard key={p.id} p={p} onOpen={() => navigate(`/studio/${p.id}`)} onChanged={load} />
+                <ProjectCard key={p.id} p={p} onOpen={() => navigate(`/studio/${p.id}`)} onThumbs={() => navigate(`/studio/${p.id}/thumbnails`)} onChanged={load} />
               ))}
             </div>
           )}
@@ -240,7 +236,7 @@ function nameFromPrompt(text: string): string {
   return name.slice(0, 40) || 'My Game';
 }
 
-function ProjectCard({ p, onOpen, onChanged }: { p: ProjectMeta; onOpen: () => void; onChanged: () => void }) {
+function ProjectCard({ p, onOpen, onThumbs, onChanged }: { p: ProjectMeta; onOpen: () => void; onThumbs: () => void; onChanged: () => void }) {
   const [menu, setMenu] = useState(false);
   const [thumbOk, setThumbOk] = useState(true);
   const ref = useRef<HTMLDivElement>(null);
@@ -273,6 +269,7 @@ function ProjectCard({ p, onOpen, onChanged }: { p: ProjectMeta; onOpen: () => v
         {menu && (
           <div className="dropdown right">
             <button onClick={onOpen}>Open</button>
+            <button onClick={onThumbs}>Thumbnail &amp; icon</button>
             <button
               onClick={async () => {
                 setMenu(false);
@@ -315,6 +312,9 @@ function ProjectCard({ p, onOpen, onChanged }: { p: ProjectMeta; onOpen: () => v
                 setMenu(false);
                 if (!(await askConfirm(`Delete “${p.name}”? This can’t be undone.`, { title: 'Delete game', ok: 'Delete', danger: true }))) return;
                 await api.deleteProject(p.id);
+                // Its thumbnail designs go with it.
+                void api.kvDel(`t-${p.id}`).catch(() => undefined);
+                void api.kvDel(`tp-${p.id}`).catch(() => undefined);
                 onChanged();
               }}
             >

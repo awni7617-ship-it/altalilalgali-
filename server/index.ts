@@ -5,15 +5,16 @@ import express, { type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { importXml, exportModel, exportPlace, ensureServices } from '../shared/rbxlx';
 import { buildTemplate, TEMPLATES } from '../shared/templates';
+import { normalizeSkillPrefs } from '../shared/skills';
 import { cloneInst, Tx } from '../shared/doc';
 import { authRouter, getUser, requireUser } from './auth';
 import { canPublish, HOST, INTERNAL_MCP_TOKEN, IS_PROD, PORT, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin } from './config';
-import { claudeStatus, EFFORTS, isRunning, MODELS, startRun, stopAll, stopRun } from './claude';
+import { askOnce, claudeStatus, EFFORTS, isRunning, MODELS, startRun, stopAll, stopRun } from './claude';
 import { publishProject } from './publish';
 import { attachRealtime, broadcast, serverPatch } from './realtime';
 import {
   clearChat, connectorToken, createProject, deleteProject, flushAll, getAIHistory, getChat, getProject, getSettings, listProjects,
-  saveThumb, takeAITurn, thumbPath, updateMeta, updateSettings,
+  saveThumb, takeAITurn, thumbPath, updateMeta, updateSettings, kvGet, kvPut, kvDel, kvList, validKvKey,
 } from './storage';
 import { buildMcpServer, type ToolContext } from './tools';
 
@@ -218,6 +219,7 @@ api.post('/projects/:id/ai', async (req, res) => {
       effort: req.body?.effort,
       image: typeof req.body?.image === 'string' ? req.body.image.replace(/^data:image\/\w+;base64,/, '') : undefined,
       selection: Array.isArray(req.body?.selection) ? req.body.selection : [],
+      skills: Array.isArray(req.body?.skills) ? req.body.skills.filter((x: unknown) => typeof x === 'string').slice(0, 12) : [],
     });
     res.json(out);
   } catch (e) {
@@ -242,13 +244,33 @@ api.post('/projects/:id/publish', async (req, res) => {
   }
 });
 
+// A single answer with no tools (the thumbnail designer asks for a JSON layout).
+api.post('/claude/once', async (req, res) => {
+  const prompt = String(req.body?.prompt ?? '').trim();
+  if (!prompt) {
+    res.status(400).json({ error: 'Empty prompt' });
+    return;
+  }
+  try {
+    const out = await askOnce({
+      prompt: prompt.slice(0, 200_000),
+      system: typeof req.body?.system === 'string' ? req.body.system.slice(0, 100_000) : undefined,
+      image: typeof req.body?.image === 'string' ? req.body.image.replace(/^data:image\/\w+;base64,/, '') : undefined,
+      model: typeof req.body?.model === 'string' ? req.body.model : undefined,
+    });
+    res.json(out);
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
 api.get('/claude/status', async (req, res) => {
   res.json(await claudeStatus(req.query.force === '1'));
 });
 
-api.get('/settings', (_req, res) => {
+function settingsView() {
   const s = getSettings();
-  res.json({
+  return {
     model: s.model || 'sonnet',
     effort: s.effort || '',
     sendSnapshot: s.sendSnapshot ?? true,
@@ -256,7 +278,12 @@ api.get('/settings', (_req, res) => {
     efforts: EFFORTS,
     canPublish: canPublish(),
     robloxConfigured: robloxConfigured(),
-  });
+    skills: normalizeSkillPrefs(s.skills),
+  };
+}
+
+api.get('/settings', (_req, res) => {
+  res.json(settingsView());
 });
 
 api.patch('/settings', (req, res) => {
@@ -265,7 +292,29 @@ api.patch('/settings', (req, res) => {
   if (typeof b.model === 'string') next.model = b.model.trim().slice(0, 100);
   if (typeof b.effort === 'string') next.effort = EFFORTS.includes(b.effort) ? b.effort : '';
   if (typeof b.sendSnapshot === 'boolean') next.sendSnapshot = b.sendSnapshot;
+  if (b.skills && typeof b.skills === 'object') next.skills = normalizeSkillPrefs(b.skills);
   updateSettings(next);
+  res.json(settingsView());
+});
+
+// Small JSON values for the page (thumbnail designs). One user, so one shared space.
+api.get('/kv', (req, res) => {
+  res.json(kvList(String(req.query.prefix ?? '')));
+});
+api.get('/kv/:key', (req, res) => {
+  res.json({ value: kvGet(String(req.params.key)) });
+});
+api.put('/kv/:key', (req, res) => {
+  const key = String(req.params.key);
+  if (!validKvKey(key)) {
+    res.status(400).json({ error: 'Bad key' });
+    return;
+  }
+  kvPut(key, req.body?.value ?? null);
+  res.json({ ok: true });
+});
+api.delete('/kv/:key', (req, res) => {
+  kvDel(String(req.params.key));
   res.json({ ok: true });
 });
 

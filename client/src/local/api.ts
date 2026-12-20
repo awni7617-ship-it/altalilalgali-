@@ -1,13 +1,14 @@
 // The artifact build's stand-in for the Zest server: the same calls as ../api, answered in the
 // page. Games are kept by ./store, Claude is reached through the page runtime (./ai).
 
-import type { AppSettings, AuthStatus, ClaudeStatus, ServerApi } from '../api';
+import type { AppSettings, AskBody, AuthStatus, ClaudeStatus, ServerApi, SettingsChange } from '../api';
 import type { ChatMessage, ProjectMeta } from '@shared/types';
+import { normalizeSkillPrefs, type SkillPrefs } from '@shared/skills';
 import { exportModel, importXml } from '@shared/rbxlx';
 import { buildTemplate, TEMPLATES } from '@shared/templates';
 import { ls } from '../lib/ls';
 import { use, type Sample } from './runtime';
-import { store } from './store';
+import { kv, store } from './store';
 
 export const LOCAL_MODELS: AppSettings['models'] = [
   { id: 'default', label: 'Claude (balanced)', hint: 'Your plan’s everyday model. Good for most building.' },
@@ -17,15 +18,49 @@ export const LOCAL_MODELS: AppSettings['models'] = [
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5', hint: 'Fastest. Fine for small changes.' },
 ];
 
-interface AISettings {
+interface LocalSettings {
   model: string;
   effort: string;
   sendSnapshot: boolean;
+  skills: SkillPrefs;
 }
 
-export function aiSettings(): AISettings {
-  return { model: 'default', effort: '', sendSnapshot: true, ...ls.json<Partial<AISettings>>('zest.ai', {}) };
+function normalizeSettings(raw: Partial<LocalSettings>): LocalSettings {
+  return {
+    model: typeof raw.model === 'string' && raw.model ? raw.model : 'default',
+    effort: typeof raw.effort === 'string' ? raw.effort : '',
+    sendSnapshot: raw.sendSnapshot !== false,
+    skills: normalizeSkillPrefs(raw.skills),
+  };
 }
+
+// Settings live with your games (your account on claude.ai, otherwise this browser). The model
+// choice is also mirrored to localStorage so it is right even before the database answers.
+let settingsP: Promise<LocalSettings> | undefined;
+export function loadSettings(): Promise<LocalSettings> {
+  settingsP ??= (async () => {
+    const quick = ls.json<Partial<LocalSettings>>('zest.ai', {});
+    const stored = await kv.get<Partial<LocalSettings>>('settings').catch(() => null);
+    return normalizeSettings({ ...quick, ...(stored ?? {}) });
+  })();
+  return settingsP;
+}
+
+async function saveLocalSettings(change: SettingsChange): Promise<LocalSettings> {
+  const next = normalizeSettings({ ...(await loadSettings()), ...change });
+  settingsP = Promise.resolve(next);
+  ls.set('zest.ai', JSON.stringify({ model: next.model, effort: next.effort, sendSnapshot: next.sendSnapshot }));
+  await kv.put('settings', next);
+  return next;
+}
+
+const settingsView = (s: LocalSettings): AppSettings => ({
+  ...s,
+  models: LOCAL_MODELS,
+  efforts: ['low', 'medium', 'high'],
+  canPublish: false,
+  robloxConfigured: false,
+});
 
 const LOCAL_USER = { userId: 'me', username: 'you', displayName: 'You', local: true };
 
@@ -77,7 +112,7 @@ export const localApi: ServerApi = {
     const { emitAIEvent } = await import('../studio/editor');
     emitAIEvent({ kind: 'cleared' });
   },
-  askAI: async (id: string, body: { prompt: string; model?: string; effort?: string; image?: string; selection?: string[] }) => {
+  askAI: async (id: string, body: AskBody) => {
     if (activeRuns.has(id)) throw new Error('Claude is still working on the last message.');
     const { startRun } = await import('./ai');
     return startRun(id, body);
@@ -86,22 +121,22 @@ export const localApi: ServerApi = {
     activeRuns.get(id)?.();
   },
   publish: unsupported('Publishing straight to Roblox'),
+  askClaude: async (body) => {
+    const { askOnce } = await import('./ai');
+    return askOnce(body);
+  },
   claudeStatus: async (): Promise<ClaudeStatus> => {
     const sample = await use<Sample>('sample');
     return sample
       ? { installed: true, loggedIn: true, version: 'claude.ai' }
       : { installed: false, loggedIn: false, message: 'Claude can’t be reached from this view. Open the artifact on claude.ai while signed in.' };
   },
-  settings: async (): Promise<AppSettings> => ({
-    ...aiSettings(),
-    models: LOCAL_MODELS,
-    efforts: ['low', 'medium', 'high'],
-    canPublish: false,
-    robloxConfigured: false,
-  }),
-  saveSettings: async (s: Partial<AISettings>) => {
-    ls.set('zest.ai', JSON.stringify({ ...aiSettings(), ...s }));
-  },
+  settings: async (): Promise<AppSettings> => settingsView(await loadSettings()),
+  saveSettings: async (s: SettingsChange) => settingsView(await saveLocalSettings(s)),
+  kvGet: <T = unknown>(key: string) => kv.get<T>(key),
+  kvPut: (key: string, value: unknown) => kv.put(key, value),
+  kvDel: (key: string) => kv.del(key),
+  kvList: (prefix: string) => kv.list(prefix),
   connector: unsupported('The MCP connector'),
   rotateConnector: unsupported('The MCP connector'),
 };

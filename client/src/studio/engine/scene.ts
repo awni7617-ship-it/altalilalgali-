@@ -124,8 +124,15 @@ export class StudioScene {
   hoverId: string | null = null;
   tool: Tool = 'select';
   playing = false;
+  /** No selection boxes, gizmos or grid: a clean picture (the thumbnail studio). */
+  private clean = false;
+  /** Time of day to show instead of Lighting.ClockTime (thumbnails). */
+  private clockOverride: number | null = null;
   /** Extra per-frame work (play mode). Return true to keep animating. */
   tick?: (dt: number) => boolean;
+  /** Called after each frame is drawn on screen (the thumbnail designer copies it). */
+  afterRender?: () => void;
+  private shooting = false;
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -208,7 +215,7 @@ export class StudioScene {
         if (s.selection !== prev.selection) this.updateSelection();
         if (s.tool !== prev.tool || s.moveSnap !== prev.moveSnap || s.rotateSnap !== prev.rotateSnap) this.setTool(s.tool);
         if (s.showGrid !== prev.showGrid) {
-          this.grid.visible = s.showGrid;
+          this.grid.visible = s.showGrid && !this.clean;
           this.requestRender();
         }
       }),
@@ -271,6 +278,7 @@ export class StudioScene {
     this.sun.target.updateMatrixWorld();
     this.updateHandles();
     this.renderer.render(this.scene, this.camera);
+    if (!this.shooting) this.afterRender?.();
   }
 
   // ---- sync -----------------------------------------------------------------------------
@@ -515,7 +523,7 @@ export class StudioScene {
   private updateEnvironment() {
     const lighting = getService(editor.doc, 'Lighting');
     const lp = lighting?.p ?? {};
-    const t = Number(lp.ClockTime ?? 14.5);
+    const t = this.clockOverride ?? Number(lp.ClockTime ?? 14.5);
     const ang = ((t - 6) / 12) * Math.PI;
     const elev = Math.sin(ang);
     this.sunDir.set(-Math.cos(ang) * 0.85, Math.max(0.05, elev), 0.45).normalize();
@@ -653,6 +661,11 @@ export class StudioScene {
   // ---- selection & gizmos ---------------------------------------------------------------
   private updateSelection() {
     this.selGroup.clear();
+    if (this.clean) {
+      this.tc.detach();
+      this.requestRender();
+      return;
+    }
     const sel = useEditorUI.getState().selection;
     for (const id of sel.slice(0, 400)) {
       const inst = editor.doc.inst[id];
@@ -691,6 +704,10 @@ export class StudioScene {
   }
 
   private placeGizmo() {
+    if (this.clean) {
+      this.tc.detach();
+      return;
+    }
     const parts = this.selectedParts();
     const b = boundsOf(parts);
     const show = !this.playing && b && (this.tool === 'move' || this.tool === 'rotate');
@@ -997,6 +1014,101 @@ export class StudioScene {
     this.selGroup.visible = selVis;
     this.renderFrame();
     return out.toDataURL('image/jpeg', opts.quality ?? 0.85).replace(/^data:image\/jpeg;base64,/, '');
+  }
+
+  // ---- thumbnails ---------------------------------------------------------------------------
+
+  /** Show a clean picture: no selection, gizmos, handles or grid. */
+  setClean(on: boolean) {
+    this.clean = on;
+    this.hoverBox.visible = false;
+    this.handles.visible = !on;
+    this.grid.visible = !on && useEditorUI.getState().showGrid;
+    this.updateSelection();
+    if (!on) this.placeGizmo();
+  }
+
+  setClockOverride(t: number | null) {
+    this.clockOverride = t === null || !Number.isFinite(t) ? null : ((t % 24) + 24) % 24;
+    this.updateEnvironment();
+  }
+
+  /** Camera pose for a saved shot. */
+  getShot(): { pos: number[]; yaw: number; pitch: number; fov: number } {
+    return { pos: this.camera.position.toArray().map((v) => Math.round(v * 1000) / 1000), yaw: this.cam.yaw, pitch: this.cam.pitch, fov: this.camera.fov };
+  }
+
+  setShot(shot: { pos: number[]; yaw: number; pitch: number; fov?: number }) {
+    if (shot.fov && shot.fov >= 10 && shot.fov <= 120) {
+      this.camera.fov = shot.fov;
+      this.camera.updateProjectionMatrix();
+    }
+    this.cam.setPose(new THREE.Vector3(shot.pos[0], shot.pos[1], shot.pos[2]), shot.yaw, shot.pitch);
+    this.requestRender();
+  }
+
+  setFov(fov: number) {
+    this.camera.fov = Math.max(10, Math.min(120, fov));
+    this.camera.updateProjectionMatrix();
+    this.requestRender();
+  }
+
+  /** Frame the whole build (everything in Workspace but the baseplate) from a nice angle. */
+  frameAll(yaw = Math.PI / 5, pitch = -0.32) {
+    const ws = getService(editor.doc, 'Workspace');
+    const ids = (ws?.children ?? []).filter((c) => {
+      const i = editor.doc.inst[c];
+      return i && i.name !== 'Baseplate' && i.name !== 'Terrain' && i.cls !== 'Camera';
+    });
+    const b = boundsOf(partsUnder(editor.doc, ids));
+    this.cam.yaw = yaw;
+    this.cam.pitch = pitch;
+    this.cam.apply();
+    if (!b) {
+      this.cam.setPose(new THREE.Vector3(18, 14, 26), yaw, pitch);
+      return;
+    }
+    const r = Math.max(3, Math.hypot(b.size[0], b.size[1] * 0.8, b.size[2]) / 2);
+    const fov = (this.camera.fov * Math.PI) / 180;
+    const dist = (r / Math.sin(fov / 2)) * 0.95;
+    this.camera.position.set(b.center[0], b.center[1], b.center[2]).addScaledVector(this.cam.forward(), -dist);
+    this.cam.apply();
+    this.requestRender();
+  }
+
+  /** Render the current view at an exact size (e.g. 1920×1080) into a new canvas. */
+  renderShot(width: number, height: number): HTMLCanvasElement {
+    const r = this.renderer;
+    const prevRatio = r.getPixelRatio();
+    const prevSize = r.getSize(new THREE.Vector2());
+    const prevAspect = this.camera.aspect;
+    const vis = { tc: this.tc.getHelper().visible, handles: this.handles.visible, sel: this.selGroup.visible, hover: this.hoverBox.visible, grid: this.grid.visible };
+    this.tc.getHelper().visible = this.handles.visible = this.selGroup.visible = this.hoverBox.visible = this.grid.visible = false;
+    const out = document.createElement('canvas');
+    out.width = width;
+    out.height = height;
+    this.shooting = true;
+    try {
+      r.setPixelRatio(1);
+      r.setSize(width, height, false);
+      this.camera.aspect = width / height;
+      this.camera.updateProjectionMatrix();
+      this.renderFrame();
+      out.getContext('2d')!.drawImage(r.domElement, 0, 0, width, height);
+    } finally {
+      r.setPixelRatio(prevRatio);
+      r.setSize(prevSize.x, prevSize.y, false);
+      this.camera.aspect = prevAspect;
+      this.camera.updateProjectionMatrix();
+      this.tc.getHelper().visible = vis.tc;
+      this.handles.visible = vis.handles;
+      this.selGroup.visible = vis.sel;
+      this.hoverBox.visible = vis.hover;
+      this.grid.visible = vis.grid;
+      this.shooting = false;
+      this.renderFrame();
+    }
+    return out;
   }
 
   /** Remember the camera in the place (so Roblox Studio opens looking at the same spot). */

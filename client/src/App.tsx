@@ -7,6 +7,15 @@ import { currentPath, go, ROUTE_EVENT } from './route';
 
 // The studio pulls in three.js and CodeMirror — load it only when a game is opened.
 const Studio = lazy(() => import('./studio/Studio').then((m) => ({ default: m.Studio })));
+const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })));
+const ThumbnailGallery = lazy(() => import('./pages/ThumbnailGallery').then((m) => ({ default: m.ThumbnailGallery })));
+
+const Loading = ({ text }: { text?: string }) => (
+  <div className="boot">
+    <div className="spinner" />
+    {text && <span>{text}</span>}
+  </div>
+);
 
 function usePath() {
   const [path, setPath] = useState(currentPath);
@@ -81,12 +90,24 @@ function Routes() {
   if (!auth) return <div className="boot"><div className="spinner" /></div>;
   if (!auth.user) return <Login auth={auth} onLocal={refresh} />;
 
-  const studio = /^\/studio\/([\w-]+)/.exec(path);
+  const studio = /^\/studio\/([\w-]+)(\/thumbnails)?/.exec(path);
   if (studio)
     return (
-      <Suspense fallback={<div className="boot"><div className="spinner" /><span>Opening studio…</span></div>}>
-        <Studio key={studio[1]} projectId={studio[1]} auth={auth} />
+      <Suspense fallback={<Loading text="Opening studio…" />}>
+        <Studio key={studio[1]} projectId={studio[1]} auth={auth} view={studio[2] ? 'thumbs' : 'build'} navigate={navigate} />
       </Suspense>
     );
-  return <Dashboard auth={auth} navigate={navigate} />;
+  if (path.startsWith('/settings'))
+    return (
+      <Suspense fallback={<Loading />}>
+        <SettingsPage auth={auth} path={path} navigate={navigate} />
+      </Suspense>
+    );
+  if (path.startsWith('/thumbnails'))
+    return (
+      <Suspense fallback={<Loading />}>
+        <ThumbnailGallery path={path} navigate={navigate} />
+      </Suspense>
+    );
+  return <Dashboard auth={auth} path={path} navigate={navigate} />;
 }

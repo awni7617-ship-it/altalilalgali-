@@ -13,6 +13,8 @@ export class CameraController {
   private orbitCenter = new THREE.Vector3();
   private velocity = new THREE.Vector3();
   enabled = true;
+  /** Plain left-drag orbits too (the thumbnail designer, where left-drag never selects). */
+  leftOrbit = false;
   /** Returns the world point under the cursor (for zoom-to-cursor), if any. */
   pickPoint?: (x: number, y: number) => THREE.Vector3 | undefined;
   onChange?: () => void;
@@ -140,7 +142,7 @@ export class CameraController {
     else if (e.button === 1) {
       this.dragging = 'pan';
       e.preventDefault();
-    } else if (e.button === 0 && e.altKey) {
+    } else if (e.button === 0 && (e.altKey || this.leftOrbit)) {
       this.dragging = 'orbit';
       this.orbitCenter = this.pickPoint?.(e.clientX, e.clientY) ?? this.camera.position.clone().addScaledVector(this.forward(), 30);
     } else return;

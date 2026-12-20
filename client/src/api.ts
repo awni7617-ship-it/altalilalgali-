@@ -1,4 +1,5 @@
 import type { ChatMessage, ProjectMeta } from '@shared/types';
+import type { SkillPrefs } from '@shared/skills';
 import { localApi } from './local/api';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -50,6 +51,35 @@ export interface AppSettings {
   efforts: string[];
   canPublish: boolean;
   robloxConfigured: boolean;
+  /** Which skills Claude uses, and the user's own. */
+  skills: SkillPrefs;
+}
+
+export type SettingsChange = Partial<Pick<AppSettings, 'model' | 'effort' | 'sendSnapshot' | 'skills'>>;
+
+export interface AskBody {
+  prompt: string;
+  model?: string;
+  effort?: string;
+  image?: string;
+  selection?: string[];
+  /** Skill ids the user picked for this message. */
+  skills?: string[];
+}
+
+/** One answer with no tools (the thumbnail designer). */
+export interface OnceBody {
+  prompt: string;
+  system?: string;
+  /** Base64 PNG or JPEG (no data: prefix needed). */
+  image?: string;
+  model?: string;
+}
+
+export interface KvEntry {
+  key: string;
+  updatedAt: number;
+  size: number;
 }
 
 const serverApi = {
@@ -68,14 +98,19 @@ const serverApi = {
   chat: (id: string) => req<{ messages: ChatMessage[]; running: boolean; undoable: string[] }>('GET', `/api/projects/${id}/chat`),
   undoAI: (id: string, tx: string) => req<{ ok: boolean; count: number }>('POST', `/api/projects/${id}/ai/undo`, { tx }),
   clearChat: (id: string) => req('DELETE', `/api/projects/${id}/chat`),
-  askAI: (id: string, body: { prompt: string; model?: string; effort?: string; image?: string; selection?: string[] }) =>
-    req<{ runId: string }>('POST', `/api/projects/${id}/ai`, body),
+  askAI: (id: string, body: AskBody) => req<{ runId: string }>('POST', `/api/projects/${id}/ai`, body),
   stopAI: (id: string) => req('POST', `/api/projects/${id}/ai/stop`),
   publish: (id: string, body: { placeId: string; universeId?: string; versionType?: string }) =>
     req<{ versionNumber?: number; universeId: string; placeId: string }>('POST', `/api/projects/${id}/publish`, body),
+  askClaude: (body: OnceBody) => req<{ text: string; model: string }>('POST', '/api/claude/once', body),
   claudeStatus: (force = false) => req<ClaudeStatus>('GET', `/api/claude/status${force ? '?force=1' : ''}`),
   settings: () => req<AppSettings>('GET', '/api/settings'),
-  saveSettings: (s: Partial<Pick<AppSettings, 'model' | 'effort' | 'sendSnapshot'>>) => req('PATCH', '/api/settings', s),
+  saveSettings: (s: SettingsChange) => req<AppSettings>('PATCH', '/api/settings', s),
+  /** Small JSON values kept for you (thumbnail designs and the like). */
+  kvGet: <T = unknown>(key: string) => req<{ value: T | null }>('GET', `/api/kv/${encodeURIComponent(key)}`).then((r) => r.value),
+  kvPut: (key: string, value: unknown) => req<{ ok: boolean }>('PUT', `/api/kv/${encodeURIComponent(key)}`, { value }).then((): void => undefined),
+  kvDel: (key: string) => req<{ ok: boolean }>('DELETE', `/api/kv/${encodeURIComponent(key)}`).then((): void => undefined),
+  kvList: (prefix: string) => req<KvEntry[]>('GET', `/api/kv?prefix=${encodeURIComponent(prefix)}`),
   connector: () => req<{ url: string; claudeCode: string; desktopConfig: unknown }>('GET', '/api/connector'),
   rotateConnector: () => req<{ url: string }>('POST', '/api/connector/rotate'),
 };

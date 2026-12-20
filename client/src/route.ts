@@ -1,23 +1,66 @@
 // Navigation. The self-hosted app uses real paths (/studio/<id>?prompt=…). A claude.ai artifact
-// can only carry a plain #name, so there a game is #game-<id> and the dashboard has no hash.
+// can only carry a plain #name, so there a page is a hash word:
+//   /                          (no hash)
+//   /studio/<id>               #game-<id>
+//   /studio/<id>/thumbnails    #thumbs-<id>
+//   /settings, /settings/<tab> #settings, #settings-<tab>
+//   /thumbnails                #thumbnails
 
 import { setStartPrompt, takeStartPromptLocal } from './local/api';
 
+const HASH_TO_PATH: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^#game-([\w-]+)$/, (m) => `/studio/${m[1]}`],
+  [/^#thumbs-([\w-]+)$/, (m) => `/studio/${m[1]}/thumbnails`],
+  [/^#settings(?:-([a-z]+))?$/, (m) => (m[1] ? `/settings/${m[1]}` : '/settings')],
+  [/^#thumbnails$/, () => '/thumbnails'],
+];
+
+const PATH_TO_HASH: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^\/studio\/([\w-]+)\/thumbnails\/?$/, (m) => `thumbs-${m[1]}`],
+  [/^\/studio\/([\w-]+)/, (m) => `game-${m[1]}`],
+  [/^\/settings\/([a-z]+)/, (m) => `settings-${m[1]}`],
+  [/^\/settings\/?$/, () => 'settings'],
+  [/^\/thumbnails\/?$/, () => 'thumbnails'],
+];
+
 export function currentPath(): string {
   if (!__ARTIFACT__) return location.pathname;
-  const m = /^#game-([\w-]+)$/.exec(location.hash);
-  return m ? `/studio/${m[1]}` : '/';
+  for (const [re, f] of HASH_TO_PATH) {
+    const m = re.exec(location.hash);
+    if (m) return f(m);
+  }
+  return '/';
 }
 
 export function go(to: string) {
   if (!__ARTIFACT__) {
+    if (location.pathname + location.search === to) return;
     history.pushState(null, '', to);
+    // pushState fires no event: tell the app the page changed.
+    window.dispatchEvent(new PopStateEvent('popstate'));
     return;
   }
   const url = new URL(to, 'https://zest.local');
-  const m = /^\/studio\/([\w-]+)/.exec(url.pathname);
   setStartPrompt(url.searchParams.get('prompt'));
-  location.hash = m ? `game-${m[1]}` : '';
+  let hash = '';
+  for (const [re, f] of PATH_TO_HASH) {
+    const m = re.exec(url.pathname);
+    if (m) {
+      hash = f(m);
+      break;
+    }
+  }
+  location.hash = hash;
+}
+
+/** Replace the current entry (no new history step). */
+export function replace(to: string) {
+  if (!__ARTIFACT__) {
+    history.replaceState(null, '', to);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    return;
+  }
+  go(to);
 }
 
 export const ROUTE_EVENT = __ARTIFACT__ ? 'hashchange' : 'popstate';

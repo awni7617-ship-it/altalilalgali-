@@ -2,6 +2,7 @@
 // them as MCP tools (for Claude Code); the browser build hands them to Claude as page tools.
 // Each tool returns text for Claude, or throws an Error whose message Claude sees.
 
+import { colorKeys, numberKeys } from './sequences';
 import { CLASSES, classProps, ENUMS, isPart, isScript, propDef } from './classes';
 import { coerceValue, descendants, pathOf, resolveRef, Tx } from './doc';
 import { boundsOf, partsUnder, transformPart } from './geometry';
@@ -50,7 +51,12 @@ export function fmtValue(inst: Inst, name: string, v: PropValue): unknown {
   const d = propDef(inst.cls, name) ?? classProps('BasePart').find((x) => x.name === name);
   if (!d) return v;
   if (d.type === 'Color3' && Array.isArray(v)) return hex(v);
-  if (d.type === 'ColorSequence' && Array.isArray(v)) return v.length >= 6 ? [hex(v.slice(0, 3)), hex(v.slice(3, 6))] : hex(v);
+  if (d.type === 'ColorSequence' && Array.isArray(v)) {
+    if (v.length === 3) return hex(v);
+    const k = colorKeys(v);
+    return k.length === 2 ? [hex(k[0].slice(1)), hex(k[1].slice(1))] : k.map((c) => [c[0], hex(c.slice(1))]);
+  }
+  if (d.type === 'NumberSequence' && Array.isArray(v)) return numberKeys(v).map(([t, x]) => [t, Math.round(x * 1000) / 1000]);
   if (Array.isArray(v)) return v.map((n) => Math.round(n * 1000) / 1000);
   return v;
 }
@@ -140,13 +146,36 @@ function applyProps(tx: Tx, inst: Inst, props: Record<string, unknown> | undefin
       const d = propDef(inst.cls, k) ?? (!CLASSES[inst.cls] ? effectiveProps(inst).find((x) => x.name === k) : undefined);
       if (!d) throw new Error(`${inst.cls} has no supported property "${k}". Supported: ${classProps(inst.cls).map((x) => x.name).join(', ')}`);
       if (d.type === 'ref') {
-        const target = resolveRef(tx.doc, raw == null ? null : String(raw));
+        const text = raw == null || raw === '' ? null : String(raw);
+        const target = text ? resolveRef(tx.doc, text) ?? nearbyRef(tx.doc, inst, text) : undefined;
+        if (text && !target) throw new Error(`${inst.name}.${k}: "${text}" not found. Use a path like Workspace.Model.Part.Attachment, an id, or the name of a nearby instance.`);
         tx.set(inst.id, k, target ? target.id : null);
       } else tx.set(inst.id, k, coerceValue(CLASSES[inst.cls] ? inst.cls : 'BasePart', k, raw));
     } catch (e) {
       errors.push((e as Error).message);
     }
   }
+}
+
+/**
+ * A ref written relative to the instance: a sibling's name ("A0"), a dotted path from the
+ * parent ("Handle.Tip"), or a name anywhere under the parent or grandparent. Lets one
+ * create_instances call wire a Beam to the Attachments it creates next to it.
+ */
+function nearbyRef(doc: Doc, inst: Inst, text: string): Inst | undefined {
+  const parts = text.split('.').filter(Boolean);
+  let scope: Inst | undefined = inst.parent ? doc.inst[inst.parent] : undefined;
+  for (let depth = 0; scope && depth < 2; depth++) {
+    let cur: Inst | undefined = scope;
+    for (const p of parts) cur = cur?.children.map((c) => doc.inst[c]).find((c) => c?.name === p);
+    if (cur && cur.id !== inst.id) return cur;
+    if (parts.length === 1) {
+      const hit = descendants(doc, scope.id).map((id) => doc.inst[id]).find((c) => c && c.id !== inst.id && c.name === text);
+      if (hit) return hit;
+    }
+    scope = scope.parent ? doc.inst[scope.parent] : undefined;
+  }
+  return undefined;
 }
 
 function addOffset(props: Record<string, unknown> | undefined, cls: string, offset: number[] | undefined) {

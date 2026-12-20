@@ -1,6 +1,7 @@
 // Document model: creating/editing instances with undoable transactions, path lookup,
 // value coercion and consistency repair. Runs identically in the browser and on the server.
 
+import { coerceColorSeq, coerceNumberSeq } from './sequences';
 import { CLASSES, classProps, defaultProps, ENUMS, isService, propDef, SERVICE_ORDER } from './classes';
 import type { Change, Doc, Inst, Patch, PropValue } from './types';
 
@@ -221,22 +222,18 @@ export function coerceValue(cls: string, prop: string, value: unknown): PropValu
       if (!v) throw bad('[min, max] or a number');
       return v;
     }
-    case 'NumberSequence': {
-      const n = typeof value === 'string' ? Number(value) : value;
-      if (typeof n === 'number' && Number.isFinite(n)) return n;
-      if (Array.isArray(value) && typeof value[0] === 'number') return value[0];
-      throw bad('a number');
-    }
-    case 'ColorSequence': {
-      if (Array.isArray(value) && value.length === 2 && (Array.isArray(value[0]) || typeof value[0] === 'string')) {
-        const a = parseColor(value[0]);
-        const b = parseColor(value[1]);
-        if (a && b) return [...a, ...b];
+    case 'NumberSequence':
+      try {
+        return coerceNumberSeq(value);
+      } catch {
+        throw bad('a number, or keypoints like [[0, 1], [1, 0]] (time 0..1, value)');
       }
-      const c = parseColor(value);
-      if (!c) throw bad('a color or [startColor, endColor]');
-      return c;
-    }
+    case 'ColorSequence':
+      try {
+        return coerceColorSeq(value, parseColor);
+      } catch {
+        throw bad('a color, [startColor, endColor], or keypoints like [[0, "#ffffff"], [1, "#ff8800"]]');
+      }
     case 'Color3': {
       const c = parseColor(value);
       if (!c) throw bad('a color like "#ff8800", [255,136,0] or "red"');

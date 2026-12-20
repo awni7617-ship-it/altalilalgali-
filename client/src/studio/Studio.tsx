@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ls } from '../lib/ls';
 import { canSaveFiles, fileBase } from '../lib/files';
 import { exportPlace } from '@shared/rbxlx';
@@ -29,6 +29,11 @@ import { Properties } from './Properties';
 import { InsertPalette, Ribbon } from './Ribbon';
 import { ScriptEditor } from './ScriptEditor';
 import { getScene, Viewport } from './Viewport';
+
+// The thumbnail designer loads when its view is first opened.
+const ThumbnailStudio = lazy(() => import('../thumbs/ThumbnailStudio'));
+
+export type StudioView = 'build' | 'thumbs';
 
 // ---- resizable docks --------------------------------------------------------------------------
 
@@ -190,7 +195,19 @@ function PublishDialog({ onClose }: { onClose: () => void }) {
 
 // ---- top bar -----------------------------------------------------------------------------------
 
-function TopBar({ user, onPublish, onConnector }: { user: SessionUser | null; onPublish: () => void; onConnector: () => void }) {
+function TopBar({
+  user,
+  onPublish,
+  onConnector,
+  view,
+  onView,
+}: {
+  user: SessionUser | null;
+  onPublish: () => void;
+  onConnector: () => void;
+  view: StudioView;
+  onView: (v: StudioView) => void;
+}) {
   const meta = useEditorUI((s) => s.meta);
   const status = useEditorUI((s) => s.status);
   const saving = useEditorUI((s) => s.saving);
@@ -250,7 +267,16 @@ function TopBar({ user, onPublish, onConnector }: { user: SessionUser | null; on
               : '✓ Saved'}
       </span>
       <span className="grow" />
-      {!__ARTIFACT__ && (
+      <div className="view-switch" role="tablist">
+        <button role="tab" aria-selected={view === 'build'} className={view === 'build' ? 'on' : ''} onClick={() => onView('build')} title="Build your game">
+          <Glyph name="part" size={15} /> Build
+        </button>
+        <button role="tab" aria-selected={view === 'thumbs'} className={view === 'thumbs' ? 'on' : ''} onClick={() => onView('thumbs')} title="Design the thumbnail and icon">
+          <Glyph name="image" size={15} /> Thumbnail
+        </button>
+      </div>
+      <span className="grow" />
+      {!__ARTIFACT__ && view === 'build' && (
         <button className="top-btn" onClick={onConnector} title="Connect other Claude apps (MCP)">
           <Glyph name="link" size={15} /> Connector
         </button>
@@ -272,6 +298,8 @@ function TopBar({ user, onPublish, onConnector }: { user: SessionUser | null; on
               <span className="muted">@{user?.username}</span>
             </div>
             <a href="/">All games</a>
+            <a href="/thumbnails">All thumbnails</a>
+            <a href="/settings">Settings &amp; skills</a>
             {!__ARTIFACT__ && (
               <button
                 onClick={async () => {
@@ -336,8 +364,9 @@ function isTyping(e: KeyboardEvent) {
   return t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable || !!t.closest?.('.cm-editor');
 }
 
-function useShortcuts(openPalette: () => void) {
+function useShortcuts(openPalette: () => void, enabled: boolean) {
   useEffect(() => {
+    if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e)) return;
       const ui = useEditorUI.getState();
@@ -395,12 +424,12 @@ function useShortcuts(openPalette: () => void) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [openPalette]);
+  }, [openPalette, enabled]);
 }
 
 // ---- the studio -------------------------------------------------------------------------------------
 
-export function Studio({ projectId, auth }: { projectId: string; auth: AuthStatus }) {
+export function Studio({ projectId, auth, view = 'build', navigate }: { projectId: string; auth: AuthStatus; view?: StudioView; navigate: (to: string) => void }) {
   const panels = useEditorUI((s) => s.panels);
   const active = useEditorUI((s) => s.activeTab);
   const meta = useEditorUI((s) => s.meta);
@@ -409,6 +438,7 @@ export function Studio({ projectId, auth }: { projectId: string; auth: AuthStatu
   const [explorerH, setExplorerH] = useSize('explorer', 320);
   const [outputH, setOutputH] = useSize('output', 150);
   const [dialog, setDialog] = useState<'publish' | 'connector' | 'insert' | null>(null);
+  const [openInsert] = useState(() => () => setDialog('insert'));
 
   useEffect(() => {
     editor.connect(projectId);
@@ -420,13 +450,49 @@ export function Studio({ projectId, auth }: { projectId: string; auth: AuthStatu
     document.title = meta ? `${meta.name} · Zest Studio` : 'Zest Studio';
   }, [meta?.name]);
 
-  useShortcuts(() => setDialog('insert'));
+  useShortcuts(openInsert, view === 'build');
+
+  useEffect(() => {
+    if (view === 'thumbs') useEditorUI.getState().set({ playing: false });
+  }, [view]);
 
   const right = panels.explorer || panels.properties;
+  const topBar = (
+    <TopBar
+      user={auth.user}
+      onPublish={() => setDialog('publish')}
+      onConnector={() => setDialog('connector')}
+      view={view}
+      onView={(v) => navigate(v === 'thumbs' ? `/studio/${projectId}/thumbnails` : `/studio/${projectId}`)}
+    />
+  );
+  const dialogs = (
+    <>
+      {dialog === 'publish' && (__ARTIFACT__ ? <ExportDialog onClose={() => setDialog(null)} /> : <PublishDialog onClose={() => setDialog(null)} />)}
+      {dialog === 'connector' && <ConnectorDialog onClose={() => setDialog(null)} />}
+    </>
+  );
+
+  if (view === 'thumbs')
+    return (
+      <div className="studio thumbs-view">
+        {topBar}
+        <Suspense
+          fallback={
+            <div className="th-loading">
+              <div className="spinner" />
+            </div>
+          }
+        >
+          <ThumbnailStudio projectId={projectId} />
+        </Suspense>
+        {dialogs}
+      </div>
+    );
 
   return (
     <div className="studio">
-      <TopBar user={auth.user} onPublish={() => setDialog('publish')} onConnector={() => setDialog('connector')} />
+      {topBar}
       <Ribbon onPublish={() => setDialog('publish')} />
       <div className="studio-main">
         {panels.ai && (
@@ -478,8 +544,7 @@ export function Studio({ projectId, auth }: { projectId: string; auth: AuthStatu
         )}
       </div>
       <ContextMenu />
-      {dialog === 'publish' && (__ARTIFACT__ ? <ExportDialog onClose={() => setDialog(null)} /> : <PublishDialog onClose={() => setDialog(null)} />)}
-      {dialog === 'connector' && <ConnectorDialog onClose={() => setDialog(null)} />}
+      {dialogs}
       {dialog === 'insert' && (
         <Modal title="Insert Object" onClose={() => setDialog(null)} width={420}>
           <InsertPalette onDone={() => setDialog(null)} />

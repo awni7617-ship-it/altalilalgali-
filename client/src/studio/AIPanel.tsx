@@ -1,99 +1,14 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, ChatPart } from '@shared/types';
-import { api, type AppSettings, type ClaudeStatus } from '../api';
+import { pickSkills, SKILL_CATS, enabledSkills, findSkill, type Skill, type SkillPrefs } from '@shared/skills';
+import { api, type ClaudeStatus, type SettingsChange } from '../api';
 import { askConfirm } from '../components/Dialogs';
-import { getDraft, setDraft, takeStartPrompt } from '../route';
+import { Markdown } from '../components/Markdown';
+import { loadSettings, saveSettings, useSettings } from '../lib/settings';
+import { getDraft, go, setDraft, takeStartPrompt } from '../route';
 import { editor, onAIEvent, useEditorUI } from './editor';
 import { getScene } from './Viewport';
 import { Glyph } from './icons';
-
-// ---- tiny, safe markdown renderer -------------------------------------------------------
-
-function inline(text: string, key = 0): ReactNode[] {
-  const out: ReactNode[] = [];
-  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  let i = 0;
-  while ((m = re.exec(text))) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    const tok = m[0];
-    const k = `${key}-${i++}`;
-    if (tok.startsWith('`')) out.push(<code key={k}>{tok.slice(1, -1)}</code>);
-    else if (tok.startsWith('**')) out.push(<strong key={k}>{tok.slice(2, -2)}</strong>);
-    else out.push(<em key={k}>{tok.slice(1, -1)}</em>);
-    last = m.index + tok.length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
-}
-
-export function Markdown({ text }: { text: string }) {
-  const blocks = useMemo(() => {
-    const lines = text.split('\n');
-    const res: ReactNode[] = [];
-    let i = 0;
-    let key = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      const fence = /^\s*```(\w*)/.exec(line);
-      if (fence) {
-        const code: string[] = [];
-        i++;
-        while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
-        i++;
-        res.push(<CodeBlock key={key++} code={code.join('\n')} lang={fence[1]} />);
-        continue;
-      }
-      const h = /^(#{1,4})\s+(.*)/.exec(line);
-      if (h) {
-        res.push(<div key={key++} className={`md-h md-h${h[1].length}`}>{inline(h[2], key)}</div>);
-        i++;
-        continue;
-      }
-      if (/^\s*([-*•]|\d+[.)])\s+/.test(line)) {
-        const ordered = /^\s*\d/.test(line);
-        const items: ReactNode[] = [];
-        while (i < lines.length && /^\s*([-*•]|\d+[.)])\s+/.test(lines[i])) {
-          items.push(<li key={i}>{inline(lines[i].replace(/^\s*([-*•]|\d+[.)])\s+/, ''), i)}</li>);
-          i++;
-        }
-        res.push(ordered ? <ol key={key++}>{items}</ol> : <ul key={key++}>{items}</ul>);
-        continue;
-      }
-      if (!line.trim()) {
-        i++;
-        continue;
-      }
-      const para: string[] = [];
-      while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,4}\s|[-*•]\s|\d+[.)]\s)/.test(lines[i])) para.push(lines[i++]);
-      res.push(<p key={key++}>{para.flatMap((l, j) => (j ? [<br key={`b${j}`} />, ...inline(l, j)] : inline(l, j)))}</p>);
-    }
-    return res;
-  }, [text]);
-  return <div className="md">{blocks}</div>;
-}
-
-function CodeBlock({ code, lang }: { code: string; lang?: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="md-code">
-      <div className="md-code-bar">
-        <span>{lang || 'code'}</span>
-        <button
-          onClick={() => {
-            void navigator.clipboard?.writeText(code);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1200);
-          }}
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </button>
-      </div>
-      <pre>{code}</pre>
-    </div>
-  );
-}
 
 // ---- tool call chips ----------------------------------------------------------------------
 
@@ -115,6 +30,8 @@ const TOOL_LABEL: Record<string, string> = {
   list_classes: 'Checked class reference',
   list_projects: 'Listed games',
   open_project: 'Opened game',
+  read_skill: 'Read skill guide',
+  list_skills: 'Listed skill guides',
 };
 
 function countSpecs(items: unknown): number {
@@ -149,6 +66,8 @@ function toolDetail(name: string, input: any): string {
       return input.angle && input.angle !== 'current' ? `${input.angle} view` : '';
     case 'get_game_tree':
       return String(input.root ?? '');
+    case 'read_skill':
+      return String(input.id ?? input.skill ?? input.name ?? '');
     default:
       return '';
   }
@@ -238,6 +157,11 @@ const MessageView = memo(function MessageView({ msg, live, canUndo, onUndo }: { 
             {msg.model && <span className="msg-model">{msg.model}</span>}
             {msg.stats?.durationMs !== undefined && <span>{(msg.stats.durationMs / 1000).toFixed(1)}s</span>}
             {edits > 0 && <span>{edits} edit step{edits === 1 ? '' : 's'}</span>}
+            {msg.skills?.length ? (
+              <span className="msg-skills" title={`Skill guides Claude followed: ${msg.skills.join(', ')}`}>
+                ✦ {msg.skills.length === 1 ? msg.skills[0] : `${msg.skills.length} skills`}
+              </span>
+            ) : null}
             <span className="grow" />
             {canUndo && (
               <button className="mini-btn" onClick={onUndo} title="Undo everything Claude changed in this reply">
@@ -306,7 +230,9 @@ export function AIPanel() {
     setInputState(v);
     setDraft('ai', v);
   }, []);
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const settings = useSettings((s) => s.settings);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [status, setStatus] = useState<ClaudeStatus | null>(null);
   const [limits, setLimits] = useState<Limits | null>(null);
   const [error, setError] = useState('');
@@ -327,10 +253,12 @@ export function AIPanel() {
   }, []);
 
   useEffect(() => {
-    void api.settings().then((s) => {
-      setSettings(s);
-      if (!s.models.some((m) => m.id === s.model)) setCustomModel(true);
-    });
+    void loadSettings(true).then(
+      (s) => {
+        if (!s.models.some((m) => m.id === s.model)) setCustomModel(true);
+      },
+      () => undefined,
+    );
     void refreshStatus();
   }, [refreshStatus]);
 
@@ -467,21 +395,28 @@ export function AIPanel() {
     }
     setInput('');
     setRunning(true);
+    const skills = chosen;
+    setChosen([]);
+    setPickerOpen(false);
     try {
-      await api.askAI(projectId, { prompt, model: settings?.model, effort: settings?.effort || undefined, image, selection });
+      await api.askAI(projectId, { prompt, model: settings?.model, effort: settings?.effort || undefined, image, selection, skills });
     } catch (e) {
       setRunning(false);
       setError((e as Error).message);
       setInput(prompt);
+      setChosen(skills);
     }
   };
 
   const stop = () => projectId && void api.stopAI(projectId);
 
-  const updateSettings = (p: Partial<Pick<AppSettings, 'model' | 'effort' | 'sendSnapshot'>>) => {
-    setSettings((s) => (s ? { ...s, ...p } : s));
-    void api.saveSettings(p);
-  };
+  const updateSettings = (p: SettingsChange) => void saveSettings(p);
+
+  // Which skill guides will go with this message (updates as you type).
+  const prefs = settings?.skills;
+  const deferredInput = useDeferredValue(input);
+  const preview = useMemo(() => (prefs && deferredInput.trim() ? pickSkills(deferredInput, prefs, chosen) : null), [prefs, deferredInput, chosen]);
+  const autoSkills = preview?.skills.filter((s) => preview.why[s.id] !== 'chosen') ?? [];
 
   const newChat = async () => {
     if (!projectId) return;
@@ -620,6 +555,18 @@ export function AIPanel() {
       {error && <div className="ai-error">{error}</div>}
 
       <div className="ai-input">
+        {chosen.length > 0 && prefs && (
+          <div className="ai-context skill-chips">
+            {chosen.map((id) => (
+              <span key={id} className="chip skill">
+                ✦ {findSkill(prefs, id)?.name ?? id}
+                <button title="Remove" onClick={() => setChosen((c) => c.filter((x) => x !== id))}>
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         {selection.length > 0 && (
           <div className="ai-context">
             <span className="chip">
@@ -636,19 +583,38 @@ export function AIPanel() {
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             e.stopPropagation();
+            if (e.key === 'Escape') setPickerOpen(false);
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send();
             }
           }}
         />
+        {autoSkills.length > 0 && (
+          <div className="skill-hint" title="These skill guides match your message and go with it. Change this in Settings.">
+            ✦ {autoSkills.map((s) => s.name).join(' · ')}
+          </div>
+        )}
         <div className="ai-input-bar">
+          <div className="skill-picker-wrap">
+            <button className={`toggle ${chosen.length ? 'on' : ''}`} onClick={() => setPickerOpen((o) => !o)} title="Pick skill guides for Claude to follow">
+              ✦ Skills{chosen.length ? ` · ${chosen.length}` : ''}
+            </button>
+            {pickerOpen && prefs && (
+              <SkillPicker
+                prefs={prefs}
+                chosen={chosen}
+                onToggle={(id) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : c.length >= 6 ? c : [...c, id]))}
+                onClose={() => setPickerOpen(false)}
+              />
+            )}
+          </div>
           <button
             className={`toggle ${settings?.sendSnapshot !== false ? 'on' : ''}`}
             onClick={() => updateSettings({ sendSnapshot: settings?.sendSnapshot === false })}
             title="Attach a picture of the viewport so Claude can see your game"
           >
-            📷 {settings?.sendSnapshot !== false ? 'Snapshot on' : 'Snapshot off'}
+            📷 {settings?.sendSnapshot !== false ? 'Snapshot' : 'No snapshot'}
           </button>
           <span className="grow" />
           {running ? (
@@ -661,6 +627,53 @@ export function AIPanel() {
             </button>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ---- skill picker ---------------------------------------------------------------------------
+
+function SkillPicker({ prefs, chosen, onToggle, onClose }: { prefs: SkillPrefs; chosen: string[]; onToggle: (id: string) => void; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: PointerEvent) => {
+      if (ref.current && !ref.current.parentElement?.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener('pointerdown', away);
+    return () => window.removeEventListener('pointerdown', away);
+  }, [onClose]);
+  const all = enabledSkills(prefs);
+  const needle = q.trim().toLowerCase();
+  const match = (s: Skill) => !needle || `${s.name} ${s.summary} ${s.keywords.join(' ')}`.toLowerCase().includes(needle);
+  return (
+    <div className="skill-picker" ref={ref} onKeyDown={(e) => (e.stopPropagation(), e.key === 'Escape' && onClose())}>
+      <input autoFocus placeholder="Search skills…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="skill-picker-list">
+        {SKILL_CATS.map((cat) => {
+          const items = all.filter((s) => s.cat === cat.id && match(s));
+          if (!items.length) return null;
+          return (
+            <div key={cat.id}>
+              <div className="skill-picker-cat">{cat.name}</div>
+              {items.map((s) => (
+                <button key={s.id} className={`skill-picker-item ${chosen.includes(s.id) ? 'on' : ''}`} onClick={() => onToggle(s.id)} title={s.summary}>
+                  <span className="check">{chosen.includes(s.id) ? '✓' : ''}</span>
+                  <span className="name">{s.name}</span>
+                  {prefs.always.includes(s.id) && <span className="pin">always</span>}
+                </button>
+              ))}
+            </div>
+          );
+        })}
+        {!all.some(match) && <div className="muted pad">No skills match.</div>}
+      </div>
+      <div className="skill-picker-foot">
+        <span className="muted">Skills that match your message are added for you.</span>
+        <button className="mini-btn" onClick={() => (onClose(), go('/settings/skills'))}>
+          Manage
+        </button>
       </div>
     </div>
   );

@@ -4,7 +4,7 @@
 
 import { use, type Downloads } from '../local/runtime';
 
-const DIRECT_EXT = /\.(txt|json|md|csv|html|svg|zip)$/i;
+const DIRECT_EXT = /\.(txt|json|md|csv|html|svg|zip|png|jpe?g|webp)$/i;
 
 export type SaveOutcome = 'saved' | 'declined' | 'unavailable' | 'failed';
 
@@ -13,23 +13,33 @@ export function canSaveFiles(): Promise<boolean> {
   return use<Downloads>('downloads').then((d) => !!d);
 }
 
-export async function saveTextFile(filename: string, text: string): Promise<{ outcome: SaveOutcome; savedAs: string; message?: string }> {
+export type SaveResult = { outcome: SaveOutcome; savedAs: string; message?: string };
+
+export function saveTextFile(filename: string, text: string): Promise<SaveResult> {
+  return saveFile(filename, text);
+}
+
+/** Save text or binary data (a PNG, a .zip…) as a file on the user's computer. */
+export async function saveFile(filename: string, content: string | Blob): Promise<SaveResult> {
   if (!__ARTIFACT__) {
-    const blob = new Blob([text], { type: 'application/xml' });
+    const blob = typeof content === 'string' ? new Blob([content], { type: /\.json$/i.test(filename) ? 'application/json' : 'text/plain' }) : content;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = filename;
+    document.body.appendChild(a);
     a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     return { outcome: 'saved', savedAs: filename };
   }
   const downloads = await use<Downloads>('downloads');
   if (!downloads) return { outcome: 'unavailable', savedAs: filename, message: 'Saving files is not available in this view.' };
   let savedAs = filename;
-  let data: string | Blob = text;
+  let data: string | Blob = content;
   if (!DIRECT_EXT.test(filename)) {
     const { makeZip } = await import('../local/zip');
-    data = await makeZip([{ name: filename, data: text }]);
+    const bytes = typeof content === 'string' ? content : new Uint8Array(await content.arrayBuffer());
+    data = await makeZip([{ name: filename, data: bytes }]);
     savedAs = filename.replace(/\.[^.]+$/, '') + '.zip';
   }
   try {

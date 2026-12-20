@@ -5,6 +5,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { runTool, TOOL_SPECS, type ToolHost } from '../shared/aitools';
+import { normalizeSkillPrefs, READ_SKILL_SPEC, readSkill, skillCatalog } from '../shared/skills';
 import { isAncestor, newId, resolveRef, type Tx } from '../shared/doc';
 import { isOpenInBrowser, requestScreenshot, roomSelection, serverPatch } from './realtime';
 import { getProject, getSettings, listProjects, recordAIChanges, updateSettings, type Project } from './storage';
@@ -122,7 +123,8 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
       instructions:
         'Tools for building a Roblox game in Zest Studio. Start with get_game_tree to see the place. ' +
         'Positions are in studs, Y is up, the ground (Baseplate top) is usually at Y=0. Use create_instances to build (batch many parts in one call), ' +
-        'write_script / edit_script for Luau code, and view_game to look at the result.',
+        'write_script / edit_script for Luau code, and view_game to look at the result. ' +
+        'Expert guides for 3D models, animation, VFX, modern UI and game systems: list_skills, then read_skill before building that kind of thing.',
     },
   );
 
@@ -183,6 +185,26 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
       }
     },
   );
+
+  // Skills: expert guides (see shared/skills). Runs started by Zest list them in the system
+  // prompt; other Claude clients can list them here.
+  const skillPrefs = () => normalizeSkillPrefs(getSettings().skills);
+  server.registerTool(
+    READ_SKILL_SPEC.name,
+    { title: 'Read a skill guide', description: READ_SKILL_SPEC.description, inputSchema: { id: z.string().describe('Skill id, e.g. "particle-vfx"') } },
+    (args) => {
+      try {
+        return text(readSkill(skillPrefs(), args));
+      } catch (e) {
+        return fail(`Error: ${(e as Error).message}`);
+      }
+    },
+  );
+  if (!ctx.runId) {
+    server.registerTool('list_skills', { title: 'List skill guides', description: 'List the expert guides (3D models, animation, VFX, UI, game systems…) you can load with read_skill.', inputSchema: {} }, () =>
+      text(skillCatalog(skillPrefs()) || 'All skills are switched off.'),
+    );
+  }
 
   // Project management (useful when connecting from another Claude client).
   server.registerTool('list_projects', { title: 'List games', description: 'List the games (projects) in Zest Studio. The active one is marked.', inputSchema: {} }, () => {

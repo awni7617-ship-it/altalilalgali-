@@ -4,11 +4,12 @@ import { App } from './App';
 import { runtime } from './local/runtime';
 import { allDrafts, restoreDrafts } from './route';
 import './styles.css';
+import './pages.css';
 
 function start(saved: Record<string, unknown> = {}) {
   if (__ARTIFACT__) {
     // A new version of the artifact reloads the page: come back to the same game and drafts.
-    if (!location.hash && typeof saved.hash === 'string' && /^#game-[\w-]+$/.test(saved.hash)) location.hash = saved.hash;
+    if (!location.hash && typeof saved.hash === 'string' && /^#(?:(?:game|thumbs)-[\w-]+|settings(?:-[a-z]+)?|thumbnails)$/.test(saved.hash)) location.hash = saved.hash;
     restoreDrafts(saved.drafts);
   }
   createRoot(document.getElementById('root')!).render(

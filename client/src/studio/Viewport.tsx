@@ -11,6 +11,9 @@ import { openContextMenu } from './ContextMenu';
 let activeScene: StudioScene | undefined;
 export const getScene = () => activeScene;
 
+/** Where the camera was when the view closed (switching to the thumbnail designer and back). */
+let lastPose: { projectId: string; shot: ReturnType<StudioScene['getShot']> } | null = null;
+
 export function Viewport() {
   const host = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ a: { x: number; y: number }; b: { x: number; y: number } } | null>(null);
@@ -23,6 +26,8 @@ export function Viewport() {
     const el = host.current!;
     const scene = new StudioScene(el);
     activeScene = scene;
+    const pid = useEditorUI.getState().meta?.id;
+    if (lastPose && pid && lastPose.projectId === pid) scene.setShot(lastPose.shot);
     setSpawnPointProvider(() => scene.spawnPoint());
     editor.setScreenshotHandler(async (opts) => scene.capture({ ...opts, maxWidth: 1280 }));
 
@@ -134,6 +139,8 @@ export function Viewport() {
     const first = setTimeout(thumb, 4000);
 
     return () => {
+      const id = useEditorUI.getState().meta?.id;
+      lastPose = id ? { projectId: id, shot: scene.getShot() } : null;
       thumb();
       clearInterval(thumbTimer);
       clearTimeout(first);

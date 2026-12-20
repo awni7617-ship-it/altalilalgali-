@@ -3,6 +3,7 @@
 import { CLASSES, classProps, ENUMS, propDef, type PropDef } from './classes';
 import { matrixToOrientation, mulMat3Vec, orientationToMatrix, tidy } from './cframe';
 import { emptyDoc, newId, repairAll, sortServices } from './doc';
+import { colorKeys, numberKeys, packColorKeys, packNumberKeys, type ColorKey, type NumKey } from './sequences';
 import type { Doc, Inst, PropValue } from './types';
 import { child, childText, escapeXml, parseXml, type XmlNode } from './xml';
 
@@ -106,14 +107,12 @@ function propXml(d: PropDef, v: PropValue, inst: Inst, refs: Map<string, string>
       return `<NumberRange name="${name}">${num(a[0])} ${num(a[1])} </NumberRange>`;
     }
     case 'NumberSequence': {
-      const n = num(Number(v));
-      return `<NumberSequence name="${name}">0 ${n} 0 1 ${n} 0 </NumberSequence>`;
+      const keys = numberKeys(v).map(([t, x]) => `${num(t)} ${num(x)} 0 `).join('');
+      return `<NumberSequence name="${name}">${keys}</NumberSequence>`;
     }
     case 'ColorSequence': {
-      const a = v as number[];
-      const s = a.slice(0, 3).map(num).join(' ');
-      const e = (a.length >= 6 ? a.slice(3, 6) : a.slice(0, 3)).map(num).join(' ');
-      return `<ColorSequence name="${name}">0 ${s} 0 1 ${e} 0 </ColorSequence>`;
+      const keys = colorKeys(v).map((c) => `${num(c[0])} ${num(c[1])} ${num(c[2])} ${num(c[3])} 0 `).join('');
+      return `<ColorSequence name="${name}">${keys}</ColorSequence>`;
     }
     case 'ref': {
       const target = v ? refs.get(String(v)) : undefined;
@@ -288,13 +287,17 @@ function readProp(d: PropDef, node: XmlNode, refMap: Map<string, string>, pendin
     }
     case 'NumberSequence': {
       const a = seqNumbers(t);
-      return a.length >= 2 ? a[1] : undefined;
+      if (a.length < 3) return a.length === 1 ? a[0] : undefined;
+      const keys: NumKey[] = [];
+      for (let i = 0; i + 1 < a.length; i += 3) keys.push([a[i], a[i + 1]]);
+      return packNumberKeys(keys);
     }
     case 'ColorSequence': {
       const a = seqNumbers(t);
       if (a.length < 5) return undefined;
-      const last = a.slice(-5);
-      return [a[1], a[2], a[3], last[1], last[2], last[3]];
+      const keys: ColorKey[] = [];
+      for (let i = 0; i + 3 < a.length; i += 5) keys.push([a[i], a[i + 1], a[i + 2], a[i + 3]]);
+      return packColorKeys(keys);
     }
     case 'ref':
       if (t && t !== 'null') pendingRefs.push([inst, d.name, t]);

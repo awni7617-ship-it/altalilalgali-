@@ -72,5 +72,7 @@ export interface ChatMessage {
   image?: boolean;
   /** Undo group (patch tx) produced by this assistant turn. */
   tx?: string;
+  /** Skill guides attached to this turn (names). */
+  skills?: string[];
   stats?: { durationMs?: number; turns?: number; costUsd?: number; error?: string };
 }

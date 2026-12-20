@@ -77,6 +77,13 @@ const ICONS: Record<IconKey, ReactNode> = {
   sky: S(<><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="#5aa9e6" /><circle cx="11" cy="6" r="1.8" fill="#ffe066" /><path d="M3 10.5a2 2 0 0 1 3.4-1.4 2.3 2.3 0 0 1 4.1 1.4Z" fill="#fff" /></>),
   atmosphere: S(<><path d="M2 6h9a2 2 0 1 0-2-2M2 9.5h11a2 2 0 1 1-2 2M2 13h6" stroke="#9fd3ff" strokeWidth="1.5" fill="none" strokeLinecap="round" /></>),
   fire: S(<path d="M8 1.5c.5 2.5 3.5 3.8 3.5 7.4A3.6 3.6 0 0 1 8 14.5a3.6 3.6 0 0 1-3.5-3.6c0-2 1.2-2.8 1.6-4.4.9 1 1 2 1 2.6C8.6 7.6 7.4 4.2 8 1.5Z" fill="#ff8c42" />),
+  attachment: S(<><circle cx="8" cy="8" r="3" fill="#58d68d" stroke="#1e8449" strokeWidth="1" /><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" stroke="#58d68d" strokeWidth="1.3" strokeLinecap="round" /></>),
+  beam: S(<><circle cx="3" cy="12.5" r="1.8" fill="#58d68d" /><circle cx="13" cy="3.5" r="1.8" fill="#58d68d" /><path d="M3.6 11.4c3-1.4 4.5-4.6 8.8-6.8" stroke="#7fd4ff" strokeWidth="2.6" strokeLinecap="round" opacity=".85" /></>),
+  effect: S(<><rect x="1.5" y="3" width="13" height="10" rx="1.6" fill="#2d3748" /><circle cx="8" cy="8" r="3.2" fill="#ffe8a3" /><circle cx="8" cy="8" r="4.8" fill="none" stroke="#ffd166" strokeOpacity=".45" strokeWidth="1.4" /></>),
+  humanoid: S(<><circle cx="8" cy="3.6" r="2.1" fill="#ffd27f" /><rect x="5.3" y="6.2" width="5.4" height="4.6" rx=".8" fill="#4f93e8" /><path d="M5.3 11h2.2v3.5H5.3ZM8.5 11h2.2v3.5H8.5Z" fill="#3a6fb5" /><path d="M3.4 6.6h1.6v3.6H3.4ZM11 6.6h1.6v3.6H11Z" fill="#ffd27f" /></>),
+  weld: S(<><rect x="1.5" y="5" width="6" height="6" rx="1" fill="#a9b1bb" /><rect x="8.5" y="5" width="6" height="6" rx="1" fill="#8d96a1" /><path d="M6.5 8h3" stroke="#ffb84d" strokeWidth="2.2" strokeLinecap="round" /></>),
+  anim: S(<><rect x="1.5" y="3" width="13" height="10" rx="1.6" fill="#3b3f58" /><path d="M6.3 5.6v4.8L10.4 8Z" fill="#9b8cff" /></>),
+  highlight: S(<><rect x="3" y="3" width="10" height="10" rx="1.5" fill="#ff5d5d" fillOpacity=".35" stroke="#fff" strokeWidth="1.4" /><rect x="1.5" y="1.5" width="13" height="13" rx="2.5" fill="none" stroke="#ff8a8a" strokeOpacity=".5" /></>),
 };
 
 export function ClassIcon({ cls }: { cls: string }) {
@@ -144,6 +151,20 @@ export const ToolGlyph = {
   terrain: T(<><path d="M3 18 9 9l4 5 3-3 5 7Z" /><circle cx="17" cy="6" r="2" /></>),
   light: T(<><path d="M12 3a6 6 0 0 0-3.5 10.9V17h7v-3.1A6 6 0 0 0 12 3Z" /><path d="M9.5 20.5h5" /></>),
   check: T(<path d="m5 12.5 4.5 4.5L19 7" />),
+  image: T(<><rect x="3" y="4.5" width="18" height="15" rx="2" /><circle cx="8.5" cy="9.5" r="1.8" /><path d="m3.5 17 5-5 4 4 3-3 5 5" /></>),
+  book: T(<><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5Z" /><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5M8 7.5h8M8 11h6" /></>),
+  star: T(<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8Z" />),
+  pin: T(<><path d="M9 3h6l-1 6 3 3H7l3-3Z" /><path d="M12 12v9" /></>),
+  search: T(<><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>),
+  layers: T(<><path d="M12 3 21 8l-9 5-9-5Z" /><path d="m3 12.5 9 5 9-5M3 17l9 5 9-5" /></>),
+  text: T(<><path d="M5 6V4h14v2M12 4v16M9 20h6" /></>),
+  shape: T(<><path d="m12 3 2.4 5 5.6.6-4.2 3.8 1.2 5.6L12 15.2 7 18l1.2-5.6L4 8.6 9.6 8Z" fill="currentColor" fillOpacity=".15" /></>),
+  file: T(<><path d="M6 3h8l4 4v14H6Z" /><path d="M14 3v4h4" /></>),
+  eye: T(<><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></>),
+  eyeOff: T(<><path d="M4 4l16 16M10 6a9 9 0 0 1 2-.5C18 5.5 21.5 12 21.5 12a17 17 0 0 1-2.6 3.3M6.6 7.6A16 16 0 0 0 2.5 12S6 18.5 12 18.5c1.7 0 3.2-.5 4.4-1.2" /></>),
+  up: T(<path d="m6 15 6-6 6 6" />),
+  down: T(<path d="m6 9 6 6 6-6" />),
+  wand: T(<><path d="m4 20 11-11M14 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1ZM19 11l.6 1.2 1.2.6-1.2.6L19 15l-.6-1.6-1.2-.6 1.2-.6Z" /></>),
 };
 
 export type GlyphName = keyof typeof ToolGlyph;

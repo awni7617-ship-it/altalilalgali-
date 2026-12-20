@@ -18,6 +18,26 @@ Studio, or publish it straight to your Roblox place.
   - Pick the model: **Opus**, **Sonnet** or **Haiku** (or type any model name), plus a thinking-effort setting.
   - **Undo changes** on any reply undoes everything Claude did in that reply.
   - It knows what you have selected, and can attach a snapshot of the viewport.
+- **51 built-in skills.** Expert guides Claude follows while it builds:
+  - Blender-quality low-poly models, Blender meshes (with a Blender Python script you can run), buildings,
+    nature, vehicles and characters.
+  - Animation: tweens, rigs, Animator tracks and day/night.
+  - VFX recipes and lighting moods: particles, beams, trails, bloom, color grading and sun rays.
+  - Modern UI: shops, HUDs, menus and tweened buttons.
+  - Game systems (obbies, tycoons, simulators, combat, data saving), clean Luau and publishing.
+
+  The best matches are attached to each message automatically, and Claude can open any other skill itself. In
+  **Settings → Skills** you can switch skills off, pin your favorites, try out which skills a message would get,
+  write your own, and import or export `SKILL.md` files.
+- **Thumbnails & icons.** Click **Thumbnail** in the top bar to design your game's 1920×1080 thumbnails and
+  512×512 icon:
+  - Pose a shot of your 3D build, pick the time of day and a color look.
+  - Add big 3D titles, stickers (NEW!, UPDATE, 2X, …) and your own pictures, or start from a template.
+  - Or press **Design it for me** and Claude designs the whole thing.
+  - Download a PNG, or a `.zip` of all of them. The **Thumbnails** page lists the designs for every game.
+- **Effects, animation and UI parts.** ParticleEmitter (with size/transparency/color curves), Beam, Trail, Smoke,
+  Sparkles, Highlight, Bloom/ColorCorrection/SunRays/Blur/DepthOfField, Attachment, WeldConstraint, Humanoid,
+  AnimationController/Animator/Animation, CanvasGroup and more. All of them export to `.rbxlx`.
 - **Script editor** with Luau highlighting, Roblox autocomplete and snippets, and auto `end` like Studio.
 - **UI preview.** ScreenGuis are drawn over the viewport (UDim2, anchor points, list/grid layouts, corners,
   strokes, gradients, padding). Click and drag to move them.
@@ -43,6 +63,8 @@ The same studio also runs as a claude.ai artifact, a page inside Claude. You don
 - **Your games and chats** are saved privately to your claude.ai account, so they follow you to any device. If
   that storage isn't available, they're saved in this browser instead, and the dashboard tells you which one is
   in use.
+- **Skills, settings and thumbnails** work the same as in the self-hosted app. Designs are saved with your games,
+  and **Design it for me** runs on your claude.ai plan.
 - **Download** gives you a `.zip` with the `.rbxlx` inside, because the artifact frame only saves some file types.
   Unzip it and open the `.rbxlx` in Roblox Studio.
 - **Not in the artifact:** Roblox sign-in, one-click publish to Roblox, and the MCP connector. A page inside
@@ -168,6 +190,16 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 | `F5` | Walk preview (Esc to stop) |
 | Alt+click | Select a part inside a model |
 
+## Thumbnail designer shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Drag the picture, right-drag, `WASD`, wheel | Orbit, look, fly and zoom the 3D shot |
+| Drag a layer, corner handles, top handle | Move (snaps to the center lines), scale, rotate (`Shift` = 15° steps) |
+| Arrow keys (`Shift` = bigger steps) | Nudge the selected layer |
+| `Ctrl+Z` / `Ctrl+Y`, `Ctrl+D`, `Delete` | Undo / Redo, duplicate, delete |
+| Double-click text | Edit it |
+
 ## Settings (`.env`)
 
 | Variable | What it does |
@@ -200,7 +232,7 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 
 ```bash
 npm run dev        # server + hot-reloading client on http://localhost:3000
-npm test           # .rbxlx round-trip and document tests
+npm test           # .rbxlx round-trip, document, effects, skills and thumbnail tests
 npm run typecheck
 ```
 
@@ -212,5 +244,10 @@ npm run typecheck
   (`api.ts`) and the Claude runner (`ai.ts`). `__ARTIFACT__` switches between the two builds at compile time.
 - `shared/aitools.ts` and `shared/prompt.ts`: Claude's building tools and instructions, shared by the
   server's MCP tools and the artifact.
+- `shared/skills/`: the built-in skills (one file per category), matching (`pickSkills`), and the
+  `read_skill` tool. Add a skill by adding an entry to a category file. `tests/skills.test.ts` checks them all.
+- `shared/thumbs.ts` (design model, templates, Claude's design guide) and `client/src/thumbs/` (the designer,
+  its 2D renderer and the Claude "design it" call). On the server, Claude's one-shot replies come from
+  `POST /api/claude/once`, which runs `claude -p` with no tools.
 
 Zest Studio is an independent project. It is not affiliated with Roblox Corporation or Anthropic.

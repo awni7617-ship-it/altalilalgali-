@@ -3,6 +3,7 @@
 // this app's MCP tools and streams the result to the browser.
 
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import { spawn } from 'cross-spawn';
 import { newId } from '../shared/doc';
 import type { ChatMessage, ChatPart } from '../shared/types';
 import { CLAUDE, DATA_DIR, INTERNAL_MCP_TOKEN, PORT, ROOT_DIR } from './config';
+import { attachedSkillsText, normalizeSkillPrefs, pickSkills, skillCatalog } from '../shared/skills';
 import { SYSTEM_PROMPT } from './prompt';
 import { broadcast } from './realtime';
 import { getAIHistory, getChat, getProject, getSettings, saveChat } from './storage';
@@ -100,6 +102,28 @@ const runs = new Map<string, Run>(); // by projectId
 
 export const isRunning = (projectId: string) => runs.has(projectId);
 
+/** Write the system prompt where the CLI can read it (one file per distinct prompt). */
+function systemPromptFile(dir: string, prompt: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `system-${crypto.createHash('sha1').update(prompt).digest('hex').slice(0, 12)}.md`;
+  const file = path.join(dir, name);
+  if (!fs.existsSync(file)) {
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, prompt);
+    fs.renameSync(tmp, file);
+    // Old prompts (settings changed since) are no longer needed once their runs have started.
+    for (const f of fs.readdirSync(dir)) {
+      if (!/^system-[0-9a-f]{12}\.md$/.test(f) || f === name) continue;
+      try {
+        if (Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 10 * 60_000) fs.rmSync(path.join(dir, f), { force: true });
+      } catch {
+        /* another run removed it */
+      }
+    }
+  }
+  return file;
+}
+
 export interface RunOptions {
   projectId: string;
   prompt: string;
@@ -107,6 +131,8 @@ export interface RunOptions {
   effort?: string;
   image?: string; // base64 jpeg of the viewport
   selection?: string[];
+  /** Skill ids the user picked for this message. */
+  skills?: string[];
 }
 
 export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
@@ -125,8 +151,20 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   // A model switch starts a fresh Claude session (the history stays visible in the chat).
   const resume = chat.sessionId && chat.model === model ? chat.sessionId : undefined;
 
+  // Skills: the catalog goes in the system prompt, matching guides with the message.
+  const skillPrefs = normalizeSkillPrefs(settings.skills);
+  const picked = pickSkills(opts.prompt, skillPrefs, opts.skills);
+
   const userMsg: ChatMessage = { id: newId(), role: 'user', ts: Date.now(), text: opts.prompt, image: !!opts.image };
-  const assistant: ChatMessage = { id: newId(), role: 'assistant', ts: Date.now(), parts: [], model, tx: runId };
+  const assistant: ChatMessage = {
+    id: newId(),
+    role: 'assistant',
+    ts: Date.now(),
+    parts: [],
+    model,
+    tx: runId,
+    skills: picked.skills.length ? picked.skills.map((s) => s.name) : undefined,
+  };
   chat.messages.push(userMsg, assistant);
   chat.model = model;
   saveChat(opts.projectId);
@@ -146,7 +184,8 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
     '--strict-mcp-config',
     '--mcp-config', JSON.stringify({ mcpServers: { studio: { type: 'http', url: mcpUrl } } }),
     '--allowedTools', 'mcp__studio',
-    '--system-prompt', SYSTEM_PROMPT,
+    // From a file: the prompt is far longer than a Windows command line allows.
+    '--system-prompt-file', systemPromptFile(workspace, [SYSTEM_PROMPT, skillCatalog(skillPrefs)].filter(Boolean).join('\n\n')),
   ];
   if (effort && EFFORTS.includes(effort)) args.push('--effort', effort);
   if (resume) args.push('--resume', resume);
@@ -169,6 +208,7 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   let promptText = opts.prompt;
   const sel = (opts.selection ?? []).map((id) => project.doc.inst[id]).filter(Boolean);
   if (sel.length) promptText += `\n\n[Currently selected in the editor: ${sel.slice(0, 20).map((i) => `${i.name} [${i.cls}] #${i.id}`).join(', ')}]`;
+  promptText += attachedSkillsText(picked.skills);
   const content: unknown[] = [{ type: 'text', text: promptText }];
   if (opts.image) {
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: opts.image } });
@@ -329,4 +369,112 @@ export function stopRun(projectId: string): boolean {
 
 export function stopAll() {
   for (const id of runs.keys()) stopRun(id);
+}
+
+// ---------------------------------------------------------------------------------------
+// One-shot answers (no tools, no session): used by the thumbnail designer.
+
+export interface OnceOptions {
+  prompt: string;
+  system?: string;
+  image?: string; // base64 png/jpeg
+  model?: string;
+  effort?: string;
+  timeoutMs?: number;
+}
+
+let onceRunning = 0;
+
+export async function askOnce(opts: OnceOptions): Promise<{ text: string; model: string }> {
+  const status = await claudeStatus();
+  if (!status.installed || !resolvedBin) throw new Error(status.message || 'Claude Code is not installed.');
+  if (onceRunning >= 2) throw new Error('Claude is already designing — wait a moment.');
+  const settings = getSettings();
+  const model = (opts.model || settings.model || CLAUDE.defaultModel).trim();
+  const workspace = path.join(DATA_DIR, 'claude-workspace');
+  const args = [
+    '-p',
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--model', model,
+    '--tools', '',
+    '--setting-sources', '',
+    '--strict-mcp-config',
+    '--mcp-config', JSON.stringify({ mcpServers: {} }),
+    '--no-session-persistence',
+    '--system-prompt-file', systemPromptFile(workspace, opts.system || 'You are a helpful design assistant. Answer exactly in the format asked.'),
+  ];
+  const effort = opts.effort || settings.effort;
+  if (effort && EFFORTS.includes(effort)) args.push('--effort', effort);
+
+  const content: unknown[] = [];
+  if (opts.image) {
+    const media = opts.image.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
+    content.push({ type: 'image', source: { type: 'base64', media_type: media, data: opts.image } });
+  }
+  content.push({ type: 'text', text: opts.prompt });
+
+  onceRunning++;
+  try {
+    return await new Promise((resolve, reject) => {
+      let child: ChildProcess;
+      try {
+        child = spawn(resolvedBin!, args, { cwd: workspace, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      } catch (e) {
+        reject(new Error(`Could not start Claude Code: ${(e as Error).message}`));
+        return;
+      }
+      let buf = '';
+      let stderr = '';
+      let text = '';
+      let result: { text: string; error?: string } | undefined;
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error('Claude took too long to answer. Try again or pick a faster model.'));
+      }, opts.timeoutMs ?? 240_000);
+      const handle = (line: string) => {
+        let m: Record<string, any>;
+        try {
+          m = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (m.type === 'assistant' && !m.parent_tool_use_id) {
+          for (const b of m.message?.content ?? []) if (b.type === 'text' && b.text) text += b.text;
+        } else if (m.type === 'result') {
+          result = m.is_error ? { text, error: String(m.result || m.subtype || 'error') } : { text: typeof m.result === 'string' && m.result ? m.result : text };
+        }
+      };
+      child.stdin!.on('error', () => {});
+      child.stdin!.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+      child.stdout!.setEncoding('utf8');
+      child.stdout!.on('data', (chunk: string) => {
+        buf += chunk;
+        let nl: number;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (line) handle(line);
+        }
+      });
+      child.stderr!.setEncoding('utf8');
+      child.stderr!.on('data', (c: string) => {
+        stderr = (stderr + c).slice(-4000);
+      });
+      child.on('error', (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (buf.trim()) handle(buf.trim());
+        if (result?.error) reject(new Error(friendlyError(result.error)));
+        else if (result) resolve({ text: result.text, model });
+        else reject(new Error(friendlyError(stderr.trim() || `Claude Code exited with code ${code}`)));
+      });
+    });
+  } finally {
+    onceRunning--;
+  }
 }
