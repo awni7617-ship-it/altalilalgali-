@@ -1,1 +1,187 @@
-# altalilalgali-
+# 🍋 Zest Studio
+
+**Your own AI game studio for Roblox, just for you.** Sign in with your Roblox account, build games in a
+Roblox Studio–style editor in your browser, and let **Claude** build with you, using your
+**Claude Pro/Max subscription (no API key)**. When you're done, download the `.rbxlx` file and open it in Roblox
+Studio, or publish it straight to your Roblox place.
+
+![Zest Studio](docs/studio.png)
+
+## What you get
+
+- **Studio-style editor.** 3D viewport, Explorer, Properties, Output, a ribbon (Home / Model / UI / View), move,
+  scale and rotate tools with snapping, drag-to-place, copy/paste, group, anchor, lock, undo/redo, and a
+  right-click Insert Object menu.
+- **Claude builds in your game, live.** Describe what you want ("a lava obby with 15 stages and a timer"). Claude
+  makes parts, models, lights, effects, UI and Luau scripts while you watch. It can also *look* at your viewport
+  to check its work.
+  - Pick the model: **Opus**, **Sonnet** or **Haiku** (or type any model name), plus a thinking-effort setting.
+  - **Undo changes** on any reply undoes everything Claude did in that reply.
+  - It knows what you have selected, and can attach a snapshot of the viewport.
+- **Script editor** with Luau highlighting, Roblox autocomplete and snippets, and auto `end` like Studio.
+- **UI preview.** ScreenGuis are drawn over the viewport (UDim2, anchor points, list/grid layouts, corners,
+  strokes, gradients, padding). Click and drag to move them.
+- **Walk preview.** Press Play to walk and jump around your map with a blocky character. Scripts don't run
+  in the browser; test gameplay in Roblox Studio.
+- **Real Roblox files.** Export `.rbxlx` (whole place) or `.rbxmx` (selected models), and import your existing
+  `.rbxlx` places. Things Zest doesn't edit (MeshParts, Unions, Terrain and so on) are kept and exported
+  unchanged.
+- **Optional 1-click publish** to an existing Roblox place through Roblox Open Cloud.
+- **MCP connector.** Plug Zest into Claude Code or Claude Desktop too, so the same building tools work from
+  there.
+- **Private.** It runs on your computer. It's locked to *your* Roblox account. Your projects are plain files
+  in `data/`.
+
+## 1. Install (one time)
+
+You need **[Node.js 20 or newer](https://nodejs.org)** and **Git**.
+
+```bash
+git clone https://github.com/awni7617-ship-it/altalilalgali-.git zest-studio
+cd zest-studio
+npm install
+```
+
+## 2. Connect Claude (your Pro/Max plan, no API key)
+
+Zest talks to Claude through **Claude Code**, Anthropic's official app, signed in with your Claude account.
+
+```bash
+npm install -g @anthropic-ai/claude-code
+claude auth login
+```
+
+Pick **"Claude account (Pro/Max)"** when it asks, and sign in. That's it. Zest never uses an API key: it even
+removes `ANTHROPIC_API_KEY` from Claude's environment so you're never billed per token by accident.
+
+> Using Zest on a server or another machine? Run `claude setup-token` and put the token in `.env` as
+> `CLAUDE_CODE_OAUTH_TOKEN=...`.
+
+Which models you can use (Opus, Sonnet, Haiku) depends on your Claude plan. Every message counts against your
+normal Claude usage limits. Haiku is the lightest; switch to it for small edits. The AI panel shows a warning
+as you get close to a limit.
+
+## 3. Start it
+
+```bash
+npm run build
+npm start
+```
+
+Open **http://localhost:3000**. (For development with hot reload, use `npm run dev` instead.)
+
+Until you set up Roblox sign-in, you can click **"Continue without Roblox"**. This works only from the same
+computer.
+
+## 4. Sign in with Roblox (recommended)
+
+1. Go to **[create.roblox.com](https://create.roblox.com) → Dashboard → Credentials → OAuth 2.0 Apps → Create
+   OAuth App**.
+2. Add the redirect URL **`http://localhost:3000/auth/callback`**. The login page shows the exact one.
+3. Add the scopes **`openid`** and **`profile`**.
+4. Copy `.env.example` to `.env` and fill in:
+
+   ```ini
+   ROBLOX_CLIENT_ID=your client id
+   ROBLOX_CLIENT_SECRET=your client secret
+   OWNER_ROBLOX_USER=your Roblox username   # optional: the first account to sign in becomes the owner anyway
+   ```
+
+5. Restart Zest and click **Sign in with Roblox**.
+
+Only the owner account can get in. Everyone else is turned away, even if they find your link.
+
+## 5. Put your game on Roblox
+
+**Option A: download (always works).** Click **Download** (top right). In Roblox Studio use
+**File → Open from File…**, pick the `.rbxlx`, then **File → Publish to Roblox**.
+
+**Option B: publish from Zest.**
+1. Add the scope **`universe-places:write`** to your Roblox OAuth app.
+2. In `.env`, set `ROBLOX_OAUTH_SCOPES=openid profile universe-places:write`.
+3. Restart, sign out and sign in again, and choose your experience when Roblox asks.
+4. Click **Publish**, enter the **Place ID** (from the Creator Dashboard or the game's URL), and press
+   Publish. This replaces that place with your Zest game.
+
+## Use it from anywhere
+
+Zest runs on the computer where you started it, because Claude Code and your files live there. To build from
+your laptop, school computer or tablet, keep Zest running at home and open it remotely:
+
+- Set `HOST=0.0.0.0` (or use a tunnel such as Tailscale or Cloudflare Tunnel), and
+- set `PUBLIC_URL` to the address you'll use, e.g. `https://zest.example.com`, and
+- add `PUBLIC_URL/auth/callback` as a redirect URL in your Roblox OAuth app.
+
+Roblox sign-in is required for remote access. "Continue without Roblox" only works on the computer running
+Zest.
+
+## Use Zest's tools from other Claude apps (MCP connector)
+
+Click **Connector** to get your private link. Then:
+
+- **Claude Code:** `claude mcp add --transport http zest-studio <your link>`
+- **Claude Desktop:** paste the JSON config shown in the dialog into `claude_desktop_config.json`.
+
+Claude then gets the same tools (`get_game_tree`, `create_instances`, `write_script`, `view_game`, …) and works
+on the game you have open in Zest. Keep the link secret. You can make a new one at any time.
+
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `1` `2` `3` `4` | Select / Move / Scale / Rotate |
+| Right-drag, `WASD` `Q` `E` | Look around and fly (hold Shift to go slower) |
+| Mouse wheel, middle-drag, `Alt`+drag | Zoom, pan, orbit |
+| `F` | Focus the selection |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
+| `Ctrl+D`, `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Duplicate, copy, cut, paste (`Ctrl+Shift+V` pastes into the selection) |
+| `Ctrl+G` / `Ctrl+U` | Group into a Model / Ungroup |
+| `Ctrl+L` | Anchor / unanchor |
+| `Ctrl+I` | Insert any object |
+| `Delete`, `F2` | Delete, rename |
+| Arrow keys, `PageUp`/`PageDown` | Nudge by the snap size (`Shift`+←/→ rotates) |
+| `F5` | Walk preview (Esc to stop) |
+| Alt+click | Select a part inside a model |
+
+## Settings (`.env`)
+
+| Variable | What it does |
+| --- | --- |
+| `ROBLOX_CLIENT_ID`, `ROBLOX_CLIENT_SECRET` | Your Roblox OAuth app |
+| `ROBLOX_OAUTH_SCOPES` | Default `openid profile`; add `universe-places:write` for publishing |
+| `OWNER_ROBLOX_USER` | Lock to this Roblox username or user id |
+| `PORT`, `HOST`, `PUBLIC_URL` | Where Zest listens and the address you open it at |
+| `CLAUDE_MODEL` | Default model (`sonnet`) |
+| `CLAUDE_BIN` | Full path to `claude` if it isn't on your PATH |
+| `DATA_DIR` | Where projects are stored (default `./data`) |
+
+## Good to know
+
+- **Saving is automatic.** Projects live in `data/projects/`. Back that folder up to keep your games safe.
+- **Scripts don't run in Zest.** It edits and exports them. Test gameplay in Roblox Studio.
+- MeshParts, Unions and Terrain from imported places show as simple boxes (or not at all) but are exported
+  exactly as they came in.
+- Binary `.rbxl` files can't be imported. In Roblox Studio use **File → Save to File As…** and pick **.rbxlx**.
+
+## Troubleshooting
+
+- **"Claude not connected"**: run `claude auth login` in a terminal, then click *Check again* in the AI panel.
+  If `claude` isn't found, set `CLAUDE_BIN` in `.env`.
+- **"You've hit your Claude usage limit"**: wait for it to reset (the AI panel shows when), or switch to Haiku.
+- **Roblox sign-in says redirect mismatch**: the redirect URL in your Roblox app must exactly match
+  `PUBLIC_URL/auth/callback`.
+
+## For developers
+
+```bash
+npm run dev        # server + hot-reloading client on http://localhost:3000
+npm test           # .rbxlx round-trip and document tests
+npm run typecheck
+```
+
+- `server/`: Express + WebSocket server, Roblox OAuth, project storage, the Claude Code runner
+  (`claude.ts`), and the MCP tools Claude uses (`tools.ts`).
+- `shared/`: the place model, Roblox class/property definitions, `.rbxlx` import/export, templates.
+- `client/`: React UI. The 3D engine (three.js) is in `client/src/studio/engine/`.
+
+Zest Studio is an independent project. It is not affiliated with Roblox Corporation or Anthropic.

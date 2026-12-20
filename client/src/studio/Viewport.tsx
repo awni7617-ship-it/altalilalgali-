@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../api';
+import { setSpawnPointProvider } from './actions';
+import { editor, useEditorUI } from './editor';
+import { PlayMode } from './engine/play';
+import { StudioScene } from './engine/scene';
+import { GuiOverlay } from './GuiOverlay';
+import { openContextMenu } from './ContextMenu';
+
+let activeScene: StudioScene | undefined;
+export const getScene = () => activeScene;
+
+export function Viewport() {
+  const host = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ a: { x: number; y: number }; b: { x: number; y: number } } | null>(null);
+  const playing = useEditorUI((s) => s.playing);
+  const tool = useEditorUI((s) => s.tool);
+  const meta = useEditorUI((s) => s.meta);
+  const playRef = useRef<PlayMode | undefined>(undefined);
+
+  useEffect(() => {
+    const el = host.current!;
+    const scene = new StudioScene(el);
+    activeScene = scene;
+    setSpawnPointProvider(() => scene.spawnPoint());
+    editor.setScreenshotHandler(async (opts) => scene.capture({ ...opts, maxWidth: 1280 }));
+
+    const canvas = scene.renderer.domElement;
+    let down: { x: number; y: number; id?: string; shift: boolean; ctrl: boolean; alt: boolean; button: number; t: number } | null = null;
+    let boxStart: { x: number; y: number } | null = null;
+
+    const onDown = (e: PointerEvent) => {
+      if (useEditorUI.getState().playing) return;
+      canvas.focus();
+      if (e.button !== 0 || e.altKey) {
+        down = { x: e.clientX, y: e.clientY, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, button: e.button, t: Date.now() };
+        return;
+      }
+      if (scene.tc.dragging || scene.tc.axis) return; // gizmo grabbed it
+      if (scene.pointerDownHandles(e)) return;
+      const hit = scene.raycast(e.clientX, e.clientY);
+      down = { x: e.clientX, y: e.clientY, id: hit?.id, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, button: 0, t: Date.now() };
+      if (hit) {
+        const target = scene.selectableFor(hit.id, e.altKey);
+        const ui = useEditorUI.getState();
+        if (!ui.selection.includes(target) && !down.ctrl && !down.shift) ui.select([target]);
+        if (!down.ctrl && !down.shift && ui.tool !== 'scale') {
+          scene.beginDragMove(e, hit.point);
+        }
+      } else boxStart = { x: e.clientX, y: e.clientY };
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (scene.pointerMoveHandles(e)) return;
+      if (down && down.button === 0 && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 3) {
+        if (scene.moveDrag(e)) return;
+        if (boxStart) setBox({ a: boxStart, b: { x: e.clientX, y: e.clientY } });
+        return;
+      }
+      if (!down && e.target === canvas && !useEditorUI.getState().playing) {
+        const hit = scene.raycast(e.clientX, e.clientY);
+        scene.setHover(hit ? scene.selectableFor(hit.id, e.altKey) : null);
+      }
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (scene.pointerUpHandles()) {
+        down = null;
+        return;
+      }
+      const wasDrag = scene.endDrag();
+      const d = down;
+      down = null;
+      const ui = useEditorUI.getState();
+      if (boxStart) {
+        const moved = Math.hypot(e.clientX - boxStart.x, e.clientY - boxStart.y) > 4;
+        if (moved) {
+          const ids = scene.boxSelect(boxStart, { x: e.clientX, y: e.clientY });
+          ui.select(e.shiftKey || e.ctrlKey ? [...ui.selection, ...ids] : ids);
+        } else if (d && !d.ctrl && !d.shift) ui.select([]);
+        boxStart = null;
+        setBox(null);
+        return;
+      }
+      if (!d) return;
+      const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4;
+      if (d.button === 2 && !moved && scene.cam.wasClick()) {
+        const hit = scene.raycast(e.clientX, e.clientY);
+        if (hit) {
+          const target = scene.selectableFor(hit.id, e.altKey);
+          if (!ui.selection.includes(target)) ui.select([target]);
+        }
+        openContextMenu(e.clientX, e.clientY);
+        return;
+      }
+      if (d.button !== 0 || moved || wasDrag && moved) return;
+      if (d.id) {
+        const target = scene.selectableFor(d.id, d.alt);
+        if (d.ctrl || d.shift) ui.select(ui.selection.includes(target) ? ui.selection.filter((x) => x !== target) : [...ui.selection, target]);
+        else ui.select([target]);
+      }
+    };
+
+    const onDbl = (e: MouseEvent) => {
+      const hit = scene.raycast(e.clientX, e.clientY);
+      if (hit) {
+        const id = scene.selectableFor(hit.id, e.altKey);
+        useEditorUI.getState().select([id]);
+      }
+    };
+    const onLeave = () => scene.setHover(null);
+
+    canvas.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    canvas.addEventListener('dblclick', onDbl);
+    canvas.addEventListener('pointerleave', onLeave);
+
+    // Thumbnail for the dashboard every so often, and on leave.
+    let lastThumb = 0;
+    const thumb = () => {
+      const id = useEditorUI.getState().meta?.id;
+      if (!id || editor.docVersion === lastThumb || useEditorUI.getState().playing) return;
+      lastThumb = editor.docVersion;
+      try {
+        const data = scene.capture({ maxWidth: 480, quality: 0.75 });
+        void api.saveThumb(id, data);
+      } catch {
+        /* ignore */
+      }
+    };
+    const thumbTimer = setInterval(thumb, 45000);
+    const first = setTimeout(thumb, 4000);
+
+    return () => {
+      thumb();
+      clearInterval(thumbTimer);
+      clearTimeout(first);
+      canvas.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('dblclick', onDbl);
+      canvas.removeEventListener('pointerleave', onLeave);
+      editor.setScreenshotHandler(undefined);
+      playRef.current?.stop();
+      scene.dispose();
+      activeScene = undefined;
+    };
+  }, []);
+
+  useEffect(() => {
+    const scene = activeScene;
+    if (!scene) return;
+    if (playing) {
+      playRef.current = new PlayMode(scene);
+      playRef.current.start();
+    } else {
+      playRef.current?.stop();
+      playRef.current = undefined;
+    }
+  }, [playing]);
+
+  return (
+    <div className={`viewport tool-${tool}`} ref={host}>
+      <GuiOverlay />
+      {box && (
+        <div
+          className="box-select"
+          style={{
+            left: Math.min(box.a.x, box.b.x) - (host.current?.getBoundingClientRect().left ?? 0),
+            top: Math.min(box.a.y, box.b.y) - (host.current?.getBoundingClientRect().top ?? 0),
+            width: Math.abs(box.a.x - box.b.x),
+            height: Math.abs(box.a.y - box.b.y),
+          }}
+        />
+      )}
+      {playing && (
+        <div className="play-banner">
+          <b>Walk preview</b> · WASD to move · Space to jump · drag to look · scripts don't run here — test gameplay in Roblox Studio
+          <button onClick={() => useEditorUI.getState().set({ playing: false })}>Stop</button>
+        </div>
+      )}
+      {!meta && <div className="viewport-loading">Loading game…</div>}
+      <ViewHints />
+    </div>
+  );
+}
+
+function ViewHints() {
+  const [hide, setHide] = useState(() => localStorage.getItem('zest.hints') === '0');
+  if (hide) return null;
+  return (
+    <div className="view-hints">
+      <span>
+        <kbd>Right-drag</kbd> look · <kbd>WASD</kbd>/<kbd>QE</kbd> fly · <kbd>Wheel</kbd> zoom · <kbd>Middle-drag</kbd> pan · <kbd>Alt</kbd>+drag orbit · <kbd>F</kbd> focus
+      </span>
+      <button
+        onClick={() => {
+          localStorage.setItem('zest.hints', '0');
+          setHide(true);
+        }}
+      >
+        ✕
+      </button>
+    </div>
+  );
+}

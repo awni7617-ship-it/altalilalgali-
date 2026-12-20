@@ -1,0 +1,332 @@
+// Runs Claude through the Claude Code CLI that is installed and signed in on this computer
+// (your Claude Pro/Max subscription — no API key). Each chat turn spawns `claude -p` with
+// this app's MCP tools and streams the result to the browser.
+
+import { execFile } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+// cross-spawn handles Windows .cmd shims and argument quoting.
+import { spawn } from 'cross-spawn';
+import { newId } from '../shared/doc';
+import type { ChatMessage, ChatPart } from '../shared/types';
+import { CLAUDE, DATA_DIR, INTERNAL_MCP_TOKEN, PORT, ROOT_DIR } from './config';
+import { SYSTEM_PROMPT } from './prompt';
+import { broadcast } from './realtime';
+import { getAIHistory, getChat, getProject, getSettings, saveChat } from './storage';
+
+export const MODELS = [
+  { id: 'opus', label: 'Claude Opus', hint: 'Smartest. Best for big builds & tricky scripts. Uses limits fastest.' },
+  { id: 'sonnet', label: 'Claude Sonnet', hint: 'Great balance of speed and quality. Recommended.' },
+  { id: 'haiku', label: 'Claude Haiku', hint: 'Fastest and lightest on your limits. Good for small edits.' },
+];
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+function candidateBins(): string[] {
+  const exe = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+  const list = [CLAUDE.bin, path.join(ROOT_DIR, 'node_modules', '.bin', exe)].filter(Boolean);
+  list.push('claude');
+  return list;
+}
+
+let resolvedBin: string | undefined;
+
+function runQuick(bin: string, args: string[], timeout = 20000): Promise<{ ok: boolean; out: string }> {
+  return new Promise((resolve) => {
+    const env = cleanEnv();
+    const child = execFile(bin, args, { timeout, env, shell: process.platform === 'win32', windowsHide: true }, (err, stdout, stderr) => {
+      resolve({ ok: !err, out: (stdout || stderr || (err ? err.message : '')).toString() });
+    });
+    child.stdin?.end();
+  });
+}
+
+function cleanEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  // Never bill an API key: force the subscription login (or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`).
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  delete env.CLAUDECODE;
+  return env;
+}
+
+export interface ClaudeStatus {
+  installed: boolean;
+  version?: string;
+  bin?: string;
+  loggedIn?: boolean;
+  authMethod?: string;
+  message?: string;
+}
+
+let statusCache: { at: number; value: ClaudeStatus } | undefined;
+
+export async function claudeStatus(force = false): Promise<ClaudeStatus> {
+  if (!force && statusCache && Date.now() - statusCache.at < 30000) return statusCache.value;
+  let value: ClaudeStatus = { installed: false, message: 'Claude Code is not installed. Run: npm install -g @anthropic-ai/claude-code' };
+  for (const bin of candidateBins()) {
+    if (bin.includes(path.sep) && !fs.existsSync(bin)) continue;
+    const v = await runQuick(bin, ['--version'], 15000);
+    if (!v.ok || !/\d+\.\d+/.test(v.out)) continue;
+    resolvedBin = bin;
+    value = { installed: true, version: v.out.trim().split('\n')[0], bin };
+    const auth = await runQuick(bin, ['auth', 'status', '--json'], 15000);
+    try {
+      const j = JSON.parse(auth.out) as { loggedIn?: boolean; authMethod?: string };
+      value.loggedIn = !!j.loggedIn;
+      value.authMethod = j.authMethod;
+      if (j.authMethod === 'api_key' || j.authMethod === 'apiKey') value.message = 'Claude Code is using an API key. Run "claude auth login" and pick your Claude subscription to use Pro instead.';
+    } catch {
+      value.loggedIn = process.env.CLAUDE_CODE_OAUTH_TOKEN ? true : undefined;
+    }
+    if (value.loggedIn === false) value.message = 'Claude Code is installed but not signed in. Run "claude auth login" in a terminal and choose your Claude account.';
+    break;
+  }
+  statusCache = { at: Date.now(), value };
+  return value;
+}
+
+// ---------------------------------------------------------------------------------------
+
+interface Run {
+  id: string;
+  projectId: string;
+  child: ChildProcess;
+  message: ChatMessage;
+  stopped: boolean;
+}
+
+const runs = new Map<string, Run>(); // by projectId
+
+export const isRunning = (projectId: string) => runs.has(projectId);
+
+export interface RunOptions {
+  projectId: string;
+  prompt: string;
+  model?: string;
+  effort?: string;
+  image?: string; // base64 jpeg of the viewport
+  selection?: string[];
+}
+
+export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
+  if (runs.has(opts.projectId)) throw new Error('Claude is already working on this game. Wait or press Stop.');
+  const project = getProject(opts.projectId);
+  if (!project) throw new Error('Project not found');
+  const status = await claudeStatus();
+  if (!status.installed || !resolvedBin) throw new Error(status.message || 'Claude Code is not installed.');
+
+  const chat = getChat(opts.projectId);
+  const settings = getSettings();
+  const model = (opts.model || settings.model || CLAUDE.defaultModel).trim();
+  const effort = opts.effort || settings.effort;
+  const runId = 'ai-' + newId();
+
+  // A model switch starts a fresh Claude session (the history stays visible in the chat).
+  const resume = chat.sessionId && chat.model === model ? chat.sessionId : undefined;
+
+  const userMsg: ChatMessage = { id: newId(), role: 'user', ts: Date.now(), text: opts.prompt, image: !!opts.image };
+  const assistant: ChatMessage = { id: newId(), role: 'assistant', ts: Date.now(), parts: [], model, tx: runId };
+  chat.messages.push(userMsg, assistant);
+  chat.model = model;
+  saveChat(opts.projectId);
+  broadcast(opts.projectId, { t: 'ai', ev: { kind: 'start', runId, user: userMsg, assistant } });
+
+  const mcpUrl = `http://127.0.0.1:${PORT}/mcp/${INTERNAL_MCP_TOKEN}?project=${encodeURIComponent(opts.projectId)}&run=${runId}`;
+  const workspace = path.join(DATA_DIR, 'claude-workspace');
+  const args = [
+    '-p',
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--model', model,
+    '--tools', '',
+    '--setting-sources', '',
+    '--strict-mcp-config',
+    '--mcp-config', JSON.stringify({ mcpServers: { studio: { type: 'http', url: mcpUrl } } }),
+    '--allowedTools', 'mcp__studio',
+    '--system-prompt', SYSTEM_PROMPT,
+  ];
+  if (effort && EFFORTS.includes(effort)) args.push('--effort', effort);
+  if (resume) args.push('--resume', resume);
+
+  let child: ChildProcess;
+  try {
+    child = spawn(resolvedBin, args, { cwd: workspace, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  } catch (e) {
+    const msg = (e as Error).message;
+    assistant.parts!.push({ type: 'text', text: friendlyError(`Could not start Claude Code: ${msg}`) });
+    assistant.stats = { error: msg };
+    saveChat(opts.projectId);
+    broadcast(opts.projectId, { t: 'ai', ev: { runId, kind: 'done', message: assistant } });
+    return { runId };
+  }
+  const run: Run = { id: runId, projectId: opts.projectId, child, message: assistant, stopped: false };
+  runs.set(opts.projectId, run);
+
+  // Build the user turn (text + optional viewport image + selection context).
+  let promptText = opts.prompt;
+  const sel = (opts.selection ?? []).map((id) => project.doc.inst[id]).filter(Boolean);
+  if (sel.length) promptText += `\n\n[Currently selected in the editor: ${sel.slice(0, 20).map((i) => `${i.name} [${i.cls}] #${i.id}`).join(', ')}]`;
+  const content: unknown[] = [{ type: 'text', text: promptText }];
+  if (opts.image) {
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: opts.image } });
+    content.push({ type: 'text', text: '(Attached: a screenshot of the editor viewport right now.)' });
+  }
+  child.stdin!.on('error', () => {});
+  child.stdin!.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
+
+  const emit = (ev: Record<string, unknown>) => broadcast(opts.projectId, { t: 'ai', ev: { runId, ...ev } });
+  const parts = assistant.parts!;
+  const toolIndex = new Map<string, ChatPart & { type: 'tool' }>();
+  let stderr = '';
+  let buf = '';
+  let resultSeen = false;
+  let lastSave = 0;
+
+  const saveSoon = () => {
+    if (Date.now() - lastSave > 1500) {
+      lastSave = Date.now();
+      saveChat(opts.projectId);
+    }
+  };
+
+  const handle = (line: string) => {
+    let m: Record<string, any>;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      return;
+    }
+    switch (m.type) {
+      case 'system':
+        if (m.subtype === 'init') {
+          if (m.session_id) chat.sessionId = m.session_id;
+          const studio = (m.mcp_servers as { name: string; status: string }[] | undefined)?.find((s) => s.name === 'studio');
+          if (studio && studio.status !== 'connected') emit({ kind: 'notice', text: `Studio tools failed to connect (${studio.status}).` });
+          emit({ kind: 'init', model: m.model });
+        }
+        break;
+      case 'stream_event': {
+        const e = m.event;
+        if (m.parent_tool_use_id) break;
+        if (e?.type === 'content_block_delta') {
+          if (e.delta?.type === 'text_delta') emit({ kind: 'text', delta: e.delta.text });
+          else if (e.delta?.type === 'thinking_delta') emit({ kind: 'thinking', delta: e.delta.thinking });
+        } else if (e?.type === 'content_block_start' && e.content_block?.type === 'tool_use') {
+          emit({ kind: 'tool_pending', id: e.content_block.id, name: String(e.content_block.name).replace(/^mcp__studio__/, '') });
+        }
+        break;
+      }
+      case 'assistant': {
+        if (m.parent_tool_use_id) break;
+        for (const block of m.message?.content ?? []) {
+          if (block.type === 'text' && block.text) {
+            const last = parts[parts.length - 1];
+            if (last?.type === 'text') last.text += block.text;
+            else parts.push({ type: 'text', text: block.text });
+            emit({ kind: 'text_done', text: block.text });
+          } else if (block.type === 'thinking' && block.thinking) {
+            parts.push({ type: 'thinking', text: block.thinking });
+          } else if (block.type === 'tool_use') {
+            const part = { type: 'tool' as const, id: block.id, name: String(block.name).replace(/^mcp__studio__/, ''), input: block.input };
+            parts.push(part);
+            toolIndex.set(block.id, part);
+            emit({ kind: 'tool', id: block.id, name: part.name, input: block.input });
+          }
+        }
+        saveSoon();
+        break;
+      }
+      case 'user': {
+        for (const block of m.message?.content ?? []) {
+          if (block.type !== 'tool_result') continue;
+          const part = toolIndex.get(block.tool_use_id);
+          const raw = Array.isArray(block.content) ? block.content : [{ type: 'text', text: String(block.content ?? '') }];
+          const textOut = raw.filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('\n');
+          const hasImage = raw.some((c: { type: string }) => c.type === 'image');
+          const result = (hasImage ? '[screenshot] ' : '') + textOut.slice(0, 4000);
+          if (part) {
+            part.result = result;
+            part.ok = !block.is_error;
+          }
+          emit({ kind: 'tool_result', id: block.tool_use_id, ok: !block.is_error, result: result.slice(0, 1500) });
+        }
+        saveSoon();
+        break;
+      }
+      case 'rate_limit_event':
+        emit({ kind: 'limits', info: m.rate_limit_info });
+        break;
+      case 'result':
+        resultSeen = true;
+        if (m.session_id) chat.sessionId = m.session_id;
+        assistant.stats = {
+          durationMs: m.duration_ms,
+          turns: m.num_turns,
+          costUsd: m.total_cost_usd,
+          error: m.is_error && !run.stopped ? String(m.result || m.subtype || 'error') : undefined,
+        };
+        if (m.is_error && !run.stopped && !parts.some((p) => p.type === 'text')) parts.push({ type: 'text', text: friendlyError(String(m.result || m.subtype || 'Unknown error')) });
+        break;
+    }
+  };
+
+  child.stdout!.setEncoding('utf8');
+  child.stdout!.on('data', (chunk: string) => {
+    buf += chunk;
+    let nl: number;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) handle(line);
+    }
+  });
+  child.stderr!.setEncoding('utf8');
+  child.stderr!.on('data', (c: string) => {
+    stderr = (stderr + c).slice(-4000);
+  });
+
+  const finish = (code: number | null, err?: Error) => {
+    if (!runs.has(opts.projectId) || runs.get(opts.projectId) !== run) return;
+    runs.delete(opts.projectId);
+    if (buf.trim()) handle(buf.trim());
+    if (run.stopped) parts.push({ type: 'text', text: '_(stopped)_' });
+    else if (!resultSeen) {
+      const msg = err?.message || stderr.trim() || `Claude Code exited with code ${code}`;
+      // A stale session id (e.g. Claude Code data was cleared) — forget it so the next turn starts fresh.
+      if (/session|resume|conversation/i.test(msg)) chat.sessionId = undefined;
+      parts.push({ type: 'text', text: friendlyError(msg) });
+      assistant.stats = { ...(assistant.stats ?? {}), error: msg.slice(0, 500) };
+    }
+    saveChat(opts.projectId);
+    emit({ kind: 'done', message: assistant, undoable: !!getAIHistory(opts.projectId)[runId] });
+  };
+  child.on('error', (e) => finish(null, e));
+  child.on('close', (code) => finish(code));
+
+  return { runId };
+}
+
+function friendlyError(msg: string): string {
+  if (/usage limit|rate limit|limit reached|429/i.test(msg)) return `⏳ You've hit your Claude usage limit for now. ${msg.match(/reset[^.]*\.?/i)?.[0] ?? 'It resets in a few hours.'} Tip: switch to Haiku for small edits.`;
+  if (/not logged in|login|authenticat|401|invalid api key|oauth/i.test(msg)) return '🔑 Claude Code isn\'t signed in. Open a terminal and run `claude auth login`, choose your Claude account, then try again.';
+  if (/model/i.test(msg) && /not (found|available)|invalid/i.test(msg)) return `That model isn't available on your plan. Pick another model in the AI panel.\n\n(${msg.slice(0, 300)})`;
+  return `Something went wrong talking to Claude:\n\n\`\`\`\n${msg.slice(0, 1200)}\n\`\`\``;
+}
+
+export function stopRun(projectId: string): boolean {
+  const run = runs.get(projectId);
+  if (!run) return false;
+  run.stopped = true;
+  run.child.kill('SIGINT');
+  setTimeout(() => {
+    if (runs.get(projectId) === run) run.child.kill('SIGKILL');
+  }, 4000);
+  return true;
+}
+
+export function stopAll() {
+  for (const id of runs.keys()) stopRun(id);
+}

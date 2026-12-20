@@ -1,0 +1,436 @@
+// The editor's document + sync engine. The place lives in a plain mutable object for speed;
+// components subscribe to the ids they care about. Every edit is a transaction that is
+// applied locally right away, sent to the server, and pushed on the undo stack.
+
+import { useSyncExternalStore } from 'react';
+import { create } from 'zustand';
+import { applyPatch, cloneInst, emptyDoc, Tx } from '@shared/doc';
+import type { Change, Doc, Inst, Patch, ProjectMeta } from '@shared/types';
+
+type Listener = (ids: Set<string> | 'all', source: 'local' | 'remote' | 'init') => void;
+
+interface UndoEntry {
+  tx: string;
+  label: string;
+  changes: Change[];
+  ai?: boolean;
+}
+
+export type ConnStatus = 'connecting' | 'online' | 'offline';
+
+function mergeChanges(into: Change[], more: Change[]): Change[] {
+  const map = new Map(into.map((c) => [c.id, c]));
+  for (const c of more) {
+    const prev = map.get(c.id);
+    if (prev) map.set(c.id, { id: c.id, before: prev.before, after: c.after });
+    else map.set(c.id, c);
+  }
+  return [...map.values()];
+}
+
+class Editor {
+  doc: Doc = emptyDoc();
+  projectId = '';
+  clientId = '';
+  private ws?: WebSocket;
+  private listeners = new Set<Listener>();
+  private versions = new Map<string, number>();
+  private globalVersion = 0;
+  epoch = 0;
+  private undoStack: UndoEntry[] = [];
+  private redoStack: UndoEntry[] = [];
+  private outbox: Patch[] = [];
+  private unacked = new Set<string>();
+  private retry = 0;
+  private closed = false;
+  private screenshotHandler?: (opts: { focus?: string[]; angle?: string }) => Promise<string>;
+
+  // ---- subscriptions -----------------------------------------------------------------
+  on(fn: Listener) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit(ids: Set<string> | 'all', source: 'local' | 'remote' | 'init') {
+    this.globalVersion++;
+    if (ids === 'all') {
+      this.versions.clear();
+      this.epoch++;
+    }
+    else for (const id of ids) this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
+    for (const l of this.listeners) l(ids, source);
+    useEditorUI.getState().onDocChanged(ids);
+  }
+
+  version(id: string) {
+    return this.versions.get(id) ?? 0;
+  }
+  get docVersion() {
+    return this.globalVersion;
+  }
+
+  get(id: string | null | undefined): Inst | undefined {
+    return id ? this.doc.inst[id] : undefined;
+  }
+
+  // ---- editing -----------------------------------------------------------------------
+  /** Run a set of edits as one undoable step. */
+  transact(label: string, fn: (tx: Tx) => void): Patch | null {
+    const tx = new Tx(this.doc, label);
+    try {
+      fn(tx);
+    } catch (e) {
+      // Roll back partial edits.
+      const partial = tx.commit(this.clientId);
+      if (partial) applyPatch(this.doc, partial, 'before');
+      useEditorUI.getState().log('error', (e as Error).message);
+      if (partial) this.emit(new Set(partial.changes.map((c) => c.id)), 'local');
+      return null;
+    }
+    return this.commit(tx);
+  }
+
+  /** For continuous edits (dragging): mutate through `tx`, call commit(tx) when done. */
+  begin(label: string) {
+    return new Tx(this.doc, label);
+  }
+
+  /** Notify listeners about in-progress edits of a live transaction (no network/undo). */
+  preview(ids: Iterable<string>) {
+    this.emit(new Set(ids), 'local');
+  }
+
+  commit(tx: Tx): Patch | null {
+    const patch = tx.commit(this.clientId);
+    if (!patch) return null;
+    this.undoStack.push({ tx: patch.tx, label: patch.label, changes: patch.changes });
+    if (this.undoStack.length > 300) this.undoStack.shift();
+    this.redoStack = [];
+    this.send(patch);
+    this.emit(new Set(patch.changes.map((c) => c.id)), 'local');
+    return patch;
+  }
+
+  private revert(entry: UndoEntry, dir: 'undo' | 'redo') {
+    const changes: Change[] = entry.changes.map((c) => {
+      const cur = this.doc.inst[c.id];
+      return { id: c.id, before: cur ? cloneInst(cur) : null, after: dir === 'undo' ? c.before : c.after };
+    });
+    const patch: Patch = { tx: `${dir}-${entry.tx}-${Date.now()}`, label: `${dir === 'undo' ? 'Undo' : 'Redo'} ${entry.label}`, origin: this.clientId, changes };
+    const touched = applyPatch(this.doc, patch, 'after');
+    this.send(patch);
+    this.emit(touched, 'local');
+  }
+
+  undo() {
+    const e = this.undoStack.pop();
+    if (!e) return;
+    this.revert(e, 'undo');
+    this.redoStack.push(e);
+    useEditorUI.getState().log('info', `Undo: ${e.label}`);
+  }
+
+  redo() {
+    const e = this.redoStack.pop();
+    if (!e) return;
+    this.revert(e, 'redo');
+    this.undoStack.push(e);
+    useEditorUI.getState().log('info', `Redo: ${e.label}`);
+  }
+
+  /** Undo every change made by one AI turn. */
+  undoGroup(tx: string): boolean {
+    const idx = this.undoStack.findIndex((e) => e.tx === tx);
+    if (idx < 0) return false;
+    const [entry] = this.undoStack.splice(idx, 1);
+    this.revert(entry, 'undo');
+    this.redoStack.push(entry);
+    useEditorUI.getState().log('info', `Undid Claude's changes (${entry.changes.length} objects)`);
+    return true;
+  }
+
+  hasUndoGroup(tx: string) {
+    return this.undoStack.some((e) => e.tx === tx);
+  }
+
+  canUndo() {
+    return this.undoStack.length > 0;
+  }
+  canRedo() {
+    return this.redoStack.length > 0;
+  }
+
+  // ---- networking --------------------------------------------------------------------
+  private openTimer?: ReturnType<typeof setTimeout>;
+
+  connect(projectId: string) {
+    this.closed = false;
+    this.projectId = projectId;
+    this.doc = emptyDoc();
+    this.undoStack = [];
+    this.redoStack = [];
+    this.outbox = [];
+    // Deferred so a mount/unmount/mount (React StrictMode) opens just one socket.
+    clearTimeout(this.openTimer);
+    this.openTimer = setTimeout(() => this.open(), 0);
+  }
+
+  disconnect() {
+    this.closed = true;
+    clearTimeout(this.openTimer);
+    this.ws?.close();
+    this.ws = undefined;
+  }
+
+  private open() {
+    const ui = useEditorUI.getState();
+    ui.setStatus('connecting');
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws?project=${encodeURIComponent(this.projectId)}`);
+    this.ws = ws;
+    ws.onmessage = (e) => this.onMessage(JSON.parse(e.data as string));
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      useEditorUI.getState().setStatus('offline');
+      if (this.closed) return;
+      const delay = Math.min(10000, 500 * 2 ** this.retry++);
+      this.openTimer = setTimeout(() => !this.closed && this.open(), delay);
+    };
+  }
+
+  private onMessage(msg: { t: string; [k: string]: any }) {
+    const ui = useEditorUI.getState();
+    switch (msg.t) {
+      case 'init': {
+        this.retry = 0;
+        this.clientId = msg.clientId;
+        const pending = this.outbox.splice(0);
+        this.doc = msg.doc as Doc;
+        // Re-apply edits made while offline.
+        for (const p of pending) {
+          applyPatch(this.doc, p, 'after');
+          this.send(p);
+        }
+        ui.setMeta(msg.meta as ProjectMeta);
+        ui.setStatus('online');
+        this.emit('all', 'init');
+        break;
+      }
+      case 'patch': {
+        const patch = msg.patch as Patch;
+        const touched = applyPatch(this.doc, patch, 'after');
+        const undone = /^undo-(ai-[a-z0-9]+)-\d+$/.exec(patch.tx);
+        if (undone && patch.origin === 'server') {
+          this.undoStack = this.undoStack.filter((e) => e.tx !== undone[1]);
+          ui.log('ai', patch.label);
+        }
+        if (patch.origin === 'ai') {
+          const top = this.undoStack[this.undoStack.length - 1];
+          if (top && top.tx === patch.tx) top.changes = mergeChanges(top.changes, patch.changes);
+          else this.undoStack.push({ tx: patch.tx, label: `Claude: ${patch.label}`, changes: patch.changes, ai: true });
+          ui.log('ai', patch.label);
+        }
+        this.emit(touched, 'remote');
+        break;
+      }
+      case 'ack':
+        this.unacked.delete(msg.tx);
+        if (!this.unacked.size) ui.setSaving(false);
+        break;
+      case 'meta':
+        ui.setMeta(msg.meta);
+        break;
+      case 'ai':
+        aiListeners.forEach((l) => l(msg.ev));
+        break;
+      case 'screenshot:req':
+        void this.handleScreenshot(msg.reqId, { focus: msg.focus, angle: msg.angle });
+        break;
+    }
+  }
+
+  private async handleScreenshot(reqId: string, opts: { focus?: string[]; angle?: string }) {
+    try {
+      if (!this.screenshotHandler) throw new Error('Viewport not ready');
+      const data = await this.screenshotHandler(opts);
+      this.ws?.send(JSON.stringify({ t: 'screenshot:res', reqId, data }));
+    } catch (e) {
+      this.ws?.send(JSON.stringify({ t: 'screenshot:res', reqId, error: (e as Error).message }));
+    }
+  }
+
+  setScreenshotHandler(fn: ((opts: { focus?: string[]; angle?: string }) => Promise<string>) | undefined) {
+    this.screenshotHandler = fn;
+  }
+
+  private send(patch: Patch) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.unacked.add(patch.tx);
+      useEditorUI.getState().setSaving(true);
+      this.ws.send(JSON.stringify({ t: 'patch', patch }));
+    } else this.outbox.push(patch);
+  }
+
+  sendSelection(ids: string[]) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: 'selection', ids }));
+  }
+}
+
+export const editor = new Editor();
+(window as unknown as { editor: Editor }).editor = editor;
+
+type AIListener = (ev: any) => void;
+const aiListeners = new Set<AIListener>();
+export function onAIEvent(fn: AIListener) {
+  aiListeners.add(fn);
+  return () => {
+    aiListeners.delete(fn);
+  };
+}
+
+// ---- hooks ---------------------------------------------------------------------------
+
+/** Re-render when this instance changes. Returns the live instance (do not mutate). */
+export function useInst(id: string | null | undefined): Inst | undefined {
+  useSyncExternalStore(
+    (cb) =>
+      editor.on((ids) => {
+        if (ids === 'all' || (id && ids.has(id))) cb();
+      }),
+    () => (id ? `${editor.epoch}:${editor.version(id)}:${editor.doc.inst[id] ? 1 : 0}` : ''),
+  );
+  return id ? editor.doc.inst[id] : undefined;
+}
+
+/** Re-render on any document change (use sparingly). */
+export function useDocVersion(): number {
+  return useSyncExternalStore(
+    (cb) => editor.on(() => cb()),
+    () => editor.docVersion,
+  );
+}
+
+// ---- UI state --------------------------------------------------------------------------
+
+export type Tool = 'select' | 'move' | 'scale' | 'rotate';
+export interface LogLine {
+  id: number;
+  level: 'info' | 'warn' | 'error' | 'ai';
+  text: string;
+  ts: number;
+}
+
+interface UIState {
+  meta: ProjectMeta | null;
+  status: ConnStatus;
+  saving: boolean;
+  selection: string[];
+  tool: Tool;
+  moveSnap: number;
+  rotateSnap: number;
+  tabs: string[];
+  activeTab: string; // 'scene' or a script id
+  expanded: Record<string, boolean>;
+  panels: { explorer: boolean; properties: boolean; output: boolean; ai: boolean };
+  showGui: boolean;
+  showGrid: boolean;
+  playing: boolean;
+  logs: LogLine[];
+  renaming: string | null;
+  setMeta(m: ProjectMeta): void;
+  setStatus(s: ConnStatus): void;
+  setSaving(b: boolean): void;
+  select(ids: string[], opts?: { reveal?: boolean }): void;
+  setTool(t: Tool): void;
+  set(p: Partial<UIState>): void;
+  openScript(id: string): void;
+  closeTab(id: string): void;
+  togglePanel(k: keyof UIState['panels']): void;
+  setExpanded(id: string, v: boolean): void;
+  reveal(id: string): void;
+  log(level: LogLine['level'], text: string): void;
+  onDocChanged(ids: Set<string> | 'all'): void;
+}
+
+let logId = 0;
+let selTimer: ReturnType<typeof setTimeout> | undefined;
+
+const saved = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('zest.ui') || '{}') as Partial<UIState>;
+  } catch {
+    return {};
+  }
+})();
+
+export const useEditorUI = create<UIState>((set, get) => ({
+  meta: null,
+  status: 'connecting',
+  saving: false,
+  selection: [],
+  tool: 'select',
+  moveSnap: saved.moveSnap ?? 1,
+  rotateSnap: saved.rotateSnap ?? 15,
+  tabs: [],
+  activeTab: 'scene',
+  expanded: {},
+  panels: saved.panels ?? { explorer: true, properties: true, output: true, ai: true },
+  showGui: saved.showGui ?? true,
+  showGrid: saved.showGrid ?? false,
+  playing: false,
+  logs: [],
+  renaming: null,
+  setMeta: (meta) => set({ meta }),
+  setStatus: (status) => set({ status }),
+  setSaving: (saving) => set({ saving }),
+  select: (ids, opts) => {
+    const uniq = [...new Set(ids)].filter((id) => editor.doc.inst[id]);
+    set({ selection: uniq });
+    if (opts?.reveal !== false) for (const id of uniq.slice(0, 20)) get().reveal(id);
+    clearTimeout(selTimer);
+    selTimer = setTimeout(() => editor.sendSelection(get().selection), 150);
+  },
+  setTool: (tool) => set({ tool }),
+  set: (p) => set(p),
+  openScript: (id) => {
+    const { tabs } = get();
+    set({ tabs: tabs.includes(id) ? tabs : [...tabs, id], activeTab: id });
+  },
+  closeTab: (id) => {
+    const { tabs, activeTab } = get();
+    const i = tabs.indexOf(id);
+    const next = tabs.filter((t) => t !== id);
+    set({ tabs: next, activeTab: activeTab === id ? next[Math.min(i, next.length - 1)] ?? 'scene' : activeTab });
+  },
+  togglePanel: (k) => set({ panels: { ...get().panels, [k]: !get().panels[k] } }),
+  setExpanded: (id, v) => set({ expanded: { ...get().expanded, [id]: v } }),
+  reveal: (id) => {
+    const exp = { ...get().expanded };
+    let cur = editor.doc.inst[id]?.parent;
+    let changed = false;
+    while (cur) {
+      if (!exp[cur]) {
+        exp[cur] = true;
+        changed = true;
+      }
+      cur = editor.doc.inst[cur]?.parent ?? null;
+    }
+    if (changed) set({ expanded: exp });
+  },
+  log: (level, text) => set({ logs: [...get().logs.slice(-499), { id: ++logId, level, text, ts: Date.now() }] }),
+  onDocChanged: (ids) => {
+    const { selection, tabs, activeTab } = get();
+    if (ids === 'all' || selection.some((id) => ids.has(id))) {
+      const sel = selection.filter((id) => editor.doc.inst[id]);
+      if (sel.length !== selection.length) set({ selection: sel });
+    }
+    if (ids === 'all' || tabs.some((id) => ids.has(id))) {
+      const t = tabs.filter((id) => editor.doc.inst[id]);
+      if (t.length !== tabs.length) set({ tabs: t, activeTab: t.includes(activeTab) || activeTab === 'scene' ? activeTab : 'scene' });
+    }
+  },
+}));
+
+useEditorUI.subscribe((s) => {
+  localStorage.setItem('zest.ui', JSON.stringify({ moveSnap: s.moveSnap, rotateSnap: s.rotateSnap, panels: s.panels, showGui: s.showGui, showGrid: s.showGrid }));
+});

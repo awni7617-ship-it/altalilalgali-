@@ -1,0 +1,304 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ProjectMeta } from '@shared/types';
+import { api, timeAgo, type AuthStatus, type ClaudeStatus } from '../api';
+import { ConnectorDialog } from '../components/Modal';
+import { Glyph } from '../studio/icons';
+
+const TEMPLATE_ART: Record<string, string> = {
+  baseplate: 'linear-gradient(160deg,#3c6e47 0%,#2b4f34 60%,#1d3524 100%)',
+  obby: 'linear-gradient(160deg,#ff5f6d 0%,#ffc371 100%)',
+  simulator: 'linear-gradient(160deg,#5b8cff 0%,#9b6bff 100%)',
+  empty: 'linear-gradient(160deg,#3a3f4b 0%,#23262d 100%)',
+};
+
+export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to: string) => void }) {
+  const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
+  const [templates, setTemplates] = useState<{ id: string; name: string; desc: string }[]>([]);
+  const [claude, setClaude] = useState<ClaudeStatus | null>(null);
+  const [prompt, setPrompt] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [connector, setConnector] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const load = () => api.projects().then(setProjects).catch((e) => setError(e.message));
+
+  useEffect(() => {
+    document.title = 'Zest Studio';
+    void load();
+    void api.templates().then(setTemplates);
+    void api.claudeStatus().then(setClaude).catch(() => setClaude({ installed: false }));
+  }, []);
+
+  const create = async (template: string, name?: string, initialPrompt?: string) => {
+    setBusy(template);
+    setError('');
+    try {
+      const t = templates.find((x) => x.id === template);
+      const meta = await api.createProject(name || (t ? `My ${t.name}` : 'My Game'), template);
+      navigate(`/studio/${meta.id}${initialPrompt ? `?prompt=${encodeURIComponent(initialPrompt)}` : ''}`);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy('');
+    }
+  };
+
+  const importFile = async (file: File) => {
+    if (/\.rbxl$|\.rbxm$/i.test(file.name)) {
+      setError('That is a binary Roblox file. In Roblox Studio use File → Save to File As… and pick the .rbxlx (XML) format, then import that.');
+      return;
+    }
+    setBusy('import');
+    setError('');
+    try {
+      const xml = await file.text();
+      const out = await api.importProject(file.name.replace(/\.rbx[lm]x$/i, ''), xml);
+      if (out.warnings.length) console.info('Import notes:', out.warnings);
+      navigate(`/studio/${out.meta.id}`);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy('');
+    }
+  };
+
+  const claudeReady = claude?.installed && claude.loggedIn !== false;
+  const shown = (projects ?? []).filter((p) => !query || p.name.toLowerCase().includes(query.toLowerCase()));
+
+  return (
+    <div
+      className="dash"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (f) void importFile(f);
+      }}
+    >
+      <header className="dash-head">
+        <div className="brand">
+          <span className="logo">Z</span>
+          <span className="brand-name">Zest Studio</span>
+        </div>
+        <span className="grow" />
+        <span className={`pill ${claudeReady ? 'ok' : 'bad'}`} title={claude?.message}>
+          <span className="dot" />
+          {claude === null ? 'Checking Claude…' : claudeReady ? `Claude connected${claude.version ? ` · ${claude.version.split(' ')[0]}` : ''}` : 'Claude not connected'}
+        </span>
+        <button className="top-btn" onClick={() => setConnector(true)}>
+          <Glyph name="link" size={15} /> Connector
+        </button>
+        <div className="user-chip">
+          {auth.user?.avatar ? <img src={auth.user.avatar} alt="" /> : <span className="avatar-letter">{(auth.user?.displayName ?? '?')[0]}</span>}
+          <span>{auth.user?.displayName}</span>
+          <button
+            className="icon-btn"
+            title="Sign out"
+            onClick={async () => {
+              await api.logout();
+              location.href = '/login';
+            }}
+          >
+            <Glyph name="logout" size={15} />
+          </button>
+        </div>
+      </header>
+
+      <main className="dash-main">
+        <section className="hero">
+          <h1>
+            What are we building today{auth.user?.displayName && !auth.user.local ? `, ${auth.user.displayName}` : ''}?
+          </h1>
+          <form
+            className="hero-prompt"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (prompt.trim()) void create('baseplate', nameFromPrompt(prompt), prompt.trim());
+            }}
+          >
+            <Glyph name="sparkle" size={20} />
+            <input value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe a game — e.g. “a lava obby with 15 stages and a timer”" />
+            <button className="btn primary" disabled={!prompt.trim() || !!busy}>
+              {busy === 'baseplate' && prompt ? 'Creating…' : 'Build it'}
+            </button>
+          </form>
+          {!claudeReady && claude && (
+            <div className="notice warn">
+              Claude Code isn’t connected yet — run <code>claude auth login</code> in a terminal on this computer (uses your Claude Pro/Max plan, no API key). You can still build
+              by hand.
+            </div>
+          )}
+          {error && <div className="notice err">{error}</div>}
+        </section>
+
+        <section>
+          <h2>Start from a template</h2>
+          <div className="templates">
+            {templates.map((t) => (
+              <button key={t.id} className="tpl" onClick={() => create(t.id)} disabled={!!busy}>
+                <div className="tpl-art" style={{ background: TEMPLATE_ART[t.id] ?? TEMPLATE_ART.empty }}>
+                  <TemplateArt id={t.id} />
+                </div>
+                <div className="tpl-info">
+                  <b>{busy === t.id ? 'Creating…' : t.name}</b>
+                  <span>{t.desc}</span>
+                </div>
+              </button>
+            ))}
+            <button className="tpl import" onClick={() => fileRef.current?.click()} disabled={!!busy}>
+              <div className="tpl-art">
+                <Glyph name="upload" size={34} />
+              </div>
+              <div className="tpl-info">
+                <b>{busy === 'import' ? 'Importing…' : 'Import .rbxlx'}</b>
+                <span>Open a place saved from Roblox Studio (or drop it here)</span>
+              </div>
+            </button>
+            <input ref={fileRef} type="file" accept=".rbxlx,.rbxl,.xml" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+          </div>
+        </section>
+
+        <section>
+          <div className="sec-head">
+            <h2>Your games</h2>
+            <span className="grow" />
+            {(projects?.length ?? 0) > 4 && <input className="search" placeholder="Search games" value={query} onChange={(e) => setQuery(e.target.value)} />}
+          </div>
+          {projects === null ? (
+            <div className="muted">Loading…</div>
+          ) : !projects.length ? (
+            <div className="empty-state">No games yet. Pick a template above or describe one to Claude.</div>
+          ) : (
+            <div className="projects">
+              {shown.map((p) => (
+                <ProjectCard key={p.id} p={p} onOpen={() => navigate(`/studio/${p.id}`)} onChanged={load} />
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+      {connector && <ConnectorDialog onClose={() => setConnector(false)} />}
+    </div>
+  );
+}
+
+/** "build me a lava obby with 15 stages" -> "Lava Obby With 15 Stages" */
+function nameFromPrompt(text: string): string {
+  const words = text
+    .replace(/[^\w\s'-]/g, ' ')
+    .replace(/^\s*(please\s+)?(can you\s+)?(build|make|create|design|generate)\s+(me\s+)?(an?|the|my)?\s*/i, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 5);
+  const name = words.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+  return name.slice(0, 40) || 'My Game';
+}
+
+function ProjectCard({ p, onOpen, onChanged }: { p: ProjectMeta; onOpen: () => void; onChanged: () => void }) {
+  const [menu, setMenu] = useState(false);
+  const [thumbOk, setThumbOk] = useState(true);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const h = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setMenu(false);
+    window.addEventListener('pointerdown', h);
+    return () => window.removeEventListener('pointerdown', h);
+  }, [menu]);
+
+  return (
+    <div className="proj" onClick={onOpen}>
+      <div className="proj-thumb">
+        {thumbOk ? (
+          <img src={`/api/projects/${p.id}/thumbnail?v=${p.updatedAt}`} alt="" loading="lazy" onError={() => setThumbOk(false)} />
+        ) : (
+          <div className="proj-ph" style={{ background: TEMPLATE_ART[p.template ?? ''] ?? TEMPLATE_ART.empty }} />
+        )}
+      </div>
+      <div className="proj-info">
+        <div className="proj-name">{p.name}</div>
+        <div className="proj-sub">
+          Edited {timeAgo(p.updatedAt)} · {p.instanceCount} objects · {p.scriptCount} scripts
+        </div>
+      </div>
+      <div className="proj-menu" ref={ref} onClick={(e) => e.stopPropagation()}>
+        <button className="icon-btn" onClick={() => setMenu(!menu)}>
+          ⋯
+        </button>
+        {menu && (
+          <div className="dropdown right">
+            <button onClick={onOpen}>Open</button>
+            <button
+              onClick={async () => {
+                const name = prompt('Rename game', p.name);
+                setMenu(false);
+                if (name?.trim()) {
+                  await api.renameProject(p.id, name.trim());
+                  onChanged();
+                }
+              }}
+            >
+              Rename
+            </button>
+            <button
+              onClick={async () => {
+                setMenu(false);
+                await api.duplicateProject(p.id);
+                onChanged();
+              }}
+            >
+              Duplicate
+            </button>
+            <a href={`/api/projects/${p.id}/export.rbxlx`} onClick={() => setMenu(false)}>
+              Download .rbxlx
+            </a>
+            <button
+              className="danger"
+              onClick={async () => {
+                setMenu(false);
+                if (!confirm(`Delete “${p.name}”? This can’t be undone.`)) return;
+                await api.deleteProject(p.id);
+                onChanged();
+              }}
+            >
+              Delete
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TemplateArt({ id }: { id: string }) {
+  if (id === 'obby')
+    return (
+      <svg viewBox="0 0 120 70" className="tpl-svg">
+        <rect x="8" y="50" width="22" height="6" rx="1" fill="#fff" opacity=".9" />
+        <rect x="38" y="40" width="16" height="5" rx="1" fill="#fff" opacity=".85" />
+        <rect x="62" y="30" width="16" height="5" rx="1" fill="#ff2d2d" />
+        <rect x="86" y="20" width="24" height="6" rx="1" fill="#ffe14d" />
+      </svg>
+    );
+  if (id === 'simulator')
+    return (
+      <svg viewBox="0 0 120 70" className="tpl-svg">
+        {[20, 45, 70, 95].map((x, i) => (
+          <circle key={x} cx={x} cy={38 + (i % 2) * 6} r="8" fill="#ffd23f" stroke="#e0a800" strokeWidth="2" />
+        ))}
+        <rect x="35" y="8" width="50" height="12" rx="6" fill="#fff" opacity=".9" />
+      </svg>
+    );
+  if (id === 'baseplate')
+    return (
+      <svg viewBox="0 0 120 70" className="tpl-svg">
+        <path d="M10 50 60 30l50 20-50 16Z" fill="#5fa86a" />
+        <path d="M60 30v-8" stroke="#fff" strokeWidth="2" />
+        <rect x="52" y="34" width="16" height="6" rx="1" fill="#cfd6dd" />
+      </svg>
+    );
+  return (
+    <svg viewBox="0 0 120 70" className="tpl-svg">
+      <rect x="40" y="20" width="40" height="30" rx="4" fill="none" stroke="#fff" strokeOpacity=".5" strokeDasharray="4 4" />
+    </svg>
+  );
+}
