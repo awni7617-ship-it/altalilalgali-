@@ -2,25 +2,36 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api, type AuthStatus } from './api';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
+import { DialogHost } from './components/Dialogs';
+import { currentPath, go, ROUTE_EVENT } from './route';
 
 // The studio pulls in three.js and CodeMirror — load it only when a game is opened.
 const Studio = lazy(() => import('./studio/Studio').then((m) => ({ default: m.Studio })));
 
 function usePath() {
-  const [path, setPath] = useState(location.pathname);
+  const [path, setPath] = useState(currentPath);
   useEffect(() => {
-    const on = () => setPath(location.pathname);
-    window.addEventListener('popstate', on);
-    return () => window.removeEventListener('popstate', on);
+    const on = () => setPath(currentPath());
+    window.addEventListener(ROUTE_EVENT, on);
+    return () => window.removeEventListener(ROUTE_EVENT, on);
   }, []);
   const navigate = useCallback((to: string) => {
-    history.pushState(null, '', to);
-    setPath(location.pathname);
+    go(to);
+    setPath(currentPath());
   }, []);
   return [path, navigate] as const;
 }
 
 export function App() {
+  return (
+    <>
+      <Routes />
+      <DialogHost />
+    </>
+  );
+}
+
+function Routes() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [failed, setFailed] = useState('');
   const [path, navigate] = usePath();
@@ -38,6 +49,14 @@ export function App() {
     const onClick = (e: MouseEvent) => {
       const a = (e.target as HTMLElement).closest?.('a');
       if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || a.target || a.hasAttribute('download')) return;
+      if (__ARTIFACT__) {
+        // In-app links are written as paths; the artifact routes on the hash instead.
+        const raw = a.getAttribute('href') ?? '';
+        if (!raw.startsWith('/')) return;
+        e.preventDefault();
+        navigate(raw);
+        return;
+      }
       const url = new URL(a.href, location.href);
       if (url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/')) return;
       e.preventDefault();

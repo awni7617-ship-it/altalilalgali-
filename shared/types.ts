@@ -51,6 +51,8 @@ export interface ProjectMeta {
   template?: string;
   instanceCount?: number;
   scriptCount?: number;
+  /** Small JPEG data URL for the dashboard (browser build only). */
+  thumb?: string;
   /** Roblox place this project publishes to, if set. */
   publish?: { universeId: string; placeId: string; lastVersion?: number; lastPublishedAt?: number };
 }

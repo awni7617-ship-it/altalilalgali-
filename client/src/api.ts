@@ -1,4 +1,5 @@
 import type { ChatMessage, ProjectMeta } from '@shared/types';
+import { localApi } from './local/api';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -51,7 +52,7 @@ export interface AppSettings {
   robloxConfigured: boolean;
 }
 
-export const api = {
+const serverApi = {
   authStatus: () => req<AuthStatus>('GET', '/auth/status'),
   localLogin: () => req<{ user: SessionUser }>('POST', '/auth/local'),
   logout: () => req('POST', '/auth/logout'),
@@ -79,14 +80,10 @@ export const api = {
   rotateConnector: () => req<{ url: string }>('POST', '/api/connector/rotate'),
 };
 
-export function downloadText(filename: string, text: string, type = 'application/xml') {
-  const blob = new Blob([text], { type });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-}
+export type ServerApi = typeof serverApi;
+
+/** The self-hosted app talks to its server; the claude.ai artifact answers in the page. */
+export const api: ServerApi = __ARTIFACT__ ? localApi : serverApi;
 
 export function timeAgo(ts: number): string {
   const s = Math.round((Date.now() - ts) / 1000);

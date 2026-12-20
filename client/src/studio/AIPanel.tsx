@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, ChatPart } from '@shared/types';
 import { api, type AppSettings, type ClaudeStatus } from '../api';
+import { askConfirm } from '../components/Dialogs';
+import { getDraft, setDraft, takeStartPrompt } from '../route';
 import { editor, onAIEvent, useEditorUI } from './editor';
 import { getScene } from './Viewport';
 import { Glyph } from './icons';
@@ -299,7 +301,11 @@ export function AIPanel() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [running, setRunning] = useState(false);
   const [liveId, setLiveId] = useState<string | null>(null);
-  const [input, setInput] = useState('');
+  const [input, setInputState] = useState(() => getDraft('ai'));
+  const setInput = useCallback((v: string) => {
+    setInputState(v);
+    setDraft('ai', v);
+  }, []);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [status, setStatus] = useState<ClaudeStatus | null>(null);
   const [limits, setLimits] = useState<Limits | null>(null);
@@ -479,7 +485,7 @@ export function AIPanel() {
 
   const newChat = async () => {
     if (!projectId) return;
-    if (messages.length && !confirm('Start a new chat? Claude will forget this conversation (your game is not changed).')) return;
+    if (messages.length && !(await askConfirm('Claude will forget this conversation. Your game is not changed.', { title: 'Start a new chat?', ok: 'New chat' }))) return;
     await api.clearChat(projectId);
     setMessages([]);
   };
@@ -498,10 +504,9 @@ export function AIPanel() {
   const autoSent = useRef(false);
   useEffect(() => {
     if (autoSent.current || !projectId || !settings || !status || running) return;
-    const q = new URLSearchParams(location.search).get('prompt');
-    if (!q) return;
     autoSent.current = true;
-    history.replaceState(history.state, '', location.pathname);
+    const q = takeStartPrompt();
+    if (!q) return;
     if (!ready) {
       setInput(q);
       return;
@@ -515,7 +520,10 @@ export function AIPanel() {
       <div className="panel-title ai-title">
         <Glyph name="sparkle" size={14} />
         <span>Zest AI</span>
-        <span className={`claude-dot ${ready ? 'ok' : status ? 'bad' : ''}`} title={status?.message || (ready ? `Claude Code ${status?.version ?? ''} · signed in` : 'Checking…')} />
+        <span
+          className={`claude-dot ${ready ? 'ok' : status ? 'bad' : ''}`}
+          title={status?.message || (ready ? (__ARTIFACT__ ? 'Claude · your claude.ai plan' : `Claude Code ${status?.version ?? ''} · signed in`) : 'Checking…')}
+        />
         <span className="grow" />
         <button className="icon-btn" title="New chat" onClick={newChat}>
           <Glyph name="plus" size={15} />
@@ -623,7 +631,7 @@ export function AIPanel() {
         <textarea
           ref={ta}
           value={input}
-          placeholder={ready ? 'Ask Claude to build or change something…' : 'Connect Claude Code to start'}
+          placeholder={ready ? 'Ask Claude to build or change something…' : __ARTIFACT__ ? 'Claude isn’t available in this view' : 'Connect Claude Code to start'}
           rows={2}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -660,6 +668,14 @@ export function AIPanel() {
 
 function ClaudeHelp({ status, onRetry }: { status: ClaudeStatus; onRetry: () => void }) {
   const [checking, setChecking] = useState(false);
+  if (__ARTIFACT__)
+    return (
+      <div className="claude-help">
+        <h4>Claude isn’t available here</h4>
+        <p>Zest talks to Claude through your claude.ai account. Open this page on claude.ai while signed in, and allow it to use Claude when asked.</p>
+        <p className="muted small">You can still build by hand, and download your game at any time.</p>
+      </div>
+    );
   return (
     <div className="claude-help">
       <h4>{status.installed ? 'Sign in to Claude Code' : 'Connect your Claude account'}</h4>

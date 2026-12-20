@@ -32,6 +32,31 @@ Studio, or publish it straight to your Roblox place.
 - **Private.** It runs on your computer. It's locked to *your* Roblox account. Your projects are plain files
   in `data/`.
 
+## Zest Studio as a Claude artifact (nothing to install)
+
+The same studio also runs as a claude.ai artifact, a page inside Claude. You don't need a server, a terminal or
+`claude auth login`.
+
+- **Claude** runs on your claude.ai plan. The first time you ask it to build, Claude asks you to allow it. The
+  model picker offers *Balanced* and *Most capable*, plus Opus, Sonnet and Haiku by name. If a named model isn't
+  offered there, it falls back to the closest tier and says so under the reply.
+- **Your games and chats** are saved privately to your claude.ai account, so they follow you to any device. If
+  that storage isn't available, they're saved in this browser instead, and the dashboard tells you which one is
+  in use.
+- **Download** gives you a `.zip` with the `.rbxlx` inside, because the artifact frame only saves some file types.
+  Unzip it and open the `.rbxlx` in Roblox Studio.
+- **Not in the artifact:** Roblox sign-in, one-click publish to Roblox, and the MCP connector. A page inside
+  claude.ai can't reach Roblox or run a server, so use the self-hosted version below for those.
+
+To rebuild the artifact from source:
+
+```bash
+npm run build:artifact   # writes dist/artifact (index.html + assets/)
+```
+
+Then update the artifact with the files in `dist/artifact`. It uses these capabilities: `sample` (with images),
+`downloads`, `db`, `user` and `ui`.
+
 ## 1. Install (one time)
 
 You need **[Node.js 20 or newer](https://nodejs.org)** and **Git**.
@@ -183,5 +208,9 @@ npm run typecheck
   (`claude.ts`), and the MCP tools Claude uses (`tools.ts`).
 - `shared/`: the place model, Roblox class/property definitions, `.rbxlx` import/export, templates.
 - `client/`: React UI. The 3D engine (three.js) is in `client/src/studio/engine/`.
+- `client/src/local/`: the artifact build's browser-only backend: storage (`store.ts`), the local API
+  (`api.ts`) and the Claude runner (`ai.ts`). `__ARTIFACT__` switches between the two builds at compile time.
+- `shared/aitools.ts` and `shared/prompt.ts`: Claude's building tools and instructions, shared by the
+  server's MCP tools and the artifact.
 
 Zest Studio is an independent project. It is not affiliated with Roblox Corporation or Anthropic.

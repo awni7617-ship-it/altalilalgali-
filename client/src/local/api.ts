@@ -1,0 +1,120 @@
+// The artifact build's stand-in for the Zest server: the same calls as ../api, answered in the
+// page. Games are kept by ./store, Claude is reached through the page runtime (./ai).
+
+import type { AppSettings, AuthStatus, ClaudeStatus, ServerApi } from '../api';
+import type { ChatMessage, ProjectMeta } from '@shared/types';
+import { exportModel, importXml } from '@shared/rbxlx';
+import { buildTemplate, TEMPLATES } from '@shared/templates';
+import { ls } from '../lib/ls';
+import { use, type Sample } from './runtime';
+import { store } from './store';
+
+export const LOCAL_MODELS: AppSettings['models'] = [
+  { id: 'default', label: 'Claude (balanced)', hint: 'Your plan’s everyday model. Good for most building.' },
+  { id: 'complex', label: 'Claude (most capable)', hint: 'Your plan’s strongest model. Best for big builds and tricky scripts, but slower.' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', hint: 'Falls back to the most capable model your plan allows.' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', hint: 'Falls back to the balanced model if your plan does not include it.' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', hint: 'Fastest. Fine for small changes.' },
+];
+
+interface AISettings {
+  model: string;
+  effort: string;
+  sendSnapshot: boolean;
+}
+
+export function aiSettings(): AISettings {
+  return { model: 'default', effort: '', sendSnapshot: true, ...ls.json<Partial<AISettings>>('zest.ai', {}) };
+}
+
+const LOCAL_USER = { userId: 'me', username: 'you', displayName: 'You', local: true };
+
+/** Projects whose chat is busy (AI turn running) → stop function. */
+export const activeRuns = new Map<string, () => void>();
+
+const unsupported = (what: string) => () => Promise.reject(new Error(`${what} needs the self-hosted version of Zest Studio.`));
+
+export const localApi: ServerApi = {
+  authStatus: async (): Promise<AuthStatus> => ({ user: LOCAL_USER, robloxConfigured: false, localAllowed: true, ownerLocked: false, redirectUri: '' }),
+  localLogin: async () => ({ user: LOCAL_USER }),
+  logout: async () => undefined,
+  templates: async () => TEMPLATES,
+  projects: () => store.list(),
+  createProject: (name: string, template: string) => store.create(name, buildTemplate(template), template),
+  importProject: async (name: string, xml: string) => {
+    const { doc, warnings } = importXml(xml);
+    return { meta: await store.create(name || 'Imported Game', doc, 'import'), warnings };
+  },
+  renameProject: (id: string, name: string) => store.updateMeta(id, { name: name.slice(0, 80) }),
+  deleteProject: (id: string) => store.remove(id),
+  duplicateProject: async (id: string) => {
+    const p = await store.load(id);
+    if (!p) throw new Error('This game no longer exists.');
+    return store.create(`${p.meta.name} (copy)`, p.doc, p.meta.template);
+  },
+  exportModel: async (id: string, ids: string[]) => {
+    const p = await store.load(id);
+    if (!p) throw new Error('This game no longer exists.');
+    return exportModel(p.doc, ids);
+  },
+  saveThumb: (id: string, jpeg: string) => store.saveThumb(id, jpeg),
+  chat: async (id: string) => {
+    const messages = await store.loadChat(id);
+    const { editor } = await import('../studio/editor');
+    const undoable = messages.map((m) => m.tx).filter((tx): tx is string => !!tx && editor.hasUndoGroup(tx));
+    return { messages, running: activeRuns.has(id), undoable };
+  },
+  undoAI: async (_id: string, tx: string) => {
+    const { editor, emitAIEvent } = await import('../studio/editor');
+    const ok = editor.undoGroup(tx);
+    emitAIEvent({ kind: 'undoable', tx, value: false });
+    if (!ok) throw new Error('Those changes can no longer be undone (the page was reloaded since). Use Undo in the toolbar or edit by hand.');
+    return { ok, count: 0 };
+  },
+  clearChat: async (id: string) => {
+    activeRuns.get(id)?.();
+    await store.saveChat(id, []);
+    const { emitAIEvent } = await import('../studio/editor');
+    emitAIEvent({ kind: 'cleared' });
+  },
+  askAI: async (id: string, body: { prompt: string; model?: string; effort?: string; image?: string; selection?: string[] }) => {
+    if (activeRuns.has(id)) throw new Error('Claude is still working on the last message.');
+    const { startRun } = await import('./ai');
+    return startRun(id, body);
+  },
+  stopAI: async (id: string) => {
+    activeRuns.get(id)?.();
+  },
+  publish: unsupported('Publishing straight to Roblox'),
+  claudeStatus: async (): Promise<ClaudeStatus> => {
+    const sample = await use<Sample>('sample');
+    return sample
+      ? { installed: true, loggedIn: true, version: 'claude.ai' }
+      : { installed: false, loggedIn: false, message: 'Claude can’t be reached from this view. Open the artifact on claude.ai while signed in.' };
+  },
+  settings: async (): Promise<AppSettings> => ({
+    ...aiSettings(),
+    models: LOCAL_MODELS,
+    efforts: ['low', 'medium', 'high'],
+    canPublish: false,
+    robloxConfigured: false,
+  }),
+  saveSettings: async (s: Partial<AISettings>) => {
+    ls.set('zest.ai', JSON.stringify({ ...aiSettings(), ...s }));
+  },
+  connector: unsupported('The MCP connector'),
+  rotateConnector: unsupported('The MCP connector'),
+};
+
+/** Remembered between pages: the prompt typed on the dashboard, sent once the studio opens. */
+let startPrompt: string | null = null;
+export function setStartPrompt(p: string | null) {
+  startPrompt = p;
+}
+export function takeStartPromptLocal(): string | null {
+  const p = startPrompt;
+  startPrompt = null;
+  return p;
+}
+
+export type { ChatMessage, ProjectMeta };

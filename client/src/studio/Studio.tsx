@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { ls } from '../lib/ls';
+import { canSaveFiles, fileBase } from '../lib/files';
+import { exportPlace } from '@shared/rbxlx';
 import { isScript } from '@shared/classes';
 import { api, type AuthStatus, type SessionUser } from '../api';
 import { ConnectorDialog, Modal } from '../components/Modal';
@@ -30,8 +33,8 @@ import { getScene, Viewport } from './Viewport';
 // ---- resizable docks --------------------------------------------------------------------------
 
 function useSize(key: string, initial: number) {
-  const [v, setV] = useState(() => Number(localStorage.getItem(`zest.size.${key}`)) || initial);
-  useEffect(() => localStorage.setItem(`zest.size.${key}`, String(Math.round(v))), [key, v]);
+  const [v, setV] = useState(() => Number(ls.get(`zest.size.${key}`)) || initial);
+  useEffect(() => ls.set(`zest.size.${key}`, String(Math.round(v))), [key, v]);
   return [v, setV] as const;
 }
 
@@ -66,6 +69,59 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 // ---- dialogs ----------------------------------------------------------------------------------
 
+/** Artifact build: there is no server to talk to Roblox, so the game goes out as a file. */
+function ExportDialog({ onClose }: { onClose: () => void }) {
+  const meta = useEditorUI((s) => s.meta);
+  const [canSave, setCanSave] = useState<boolean | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => void canSaveFiles().then(setCanSave), []);
+  const name = fileBase(meta?.name ?? 'game');
+  return (
+    <Modal title="Put your game on Roblox" onClose={onClose} width={520}>
+      <div className="pub-option">
+        <div className="pub-num">1</div>
+        <div>
+          <h4>Download your game</h4>
+          {canSave === false ? (
+            <>
+              <p>This view can’t save files. Copy the place file instead, paste it into a plain-text editor and save it as {name}.rbxlx.</p>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(exportPlace(editor.doc)).then(() => setCopied(true));
+                }}
+              >
+                {copied ? 'Copied' : 'Copy place file'}
+              </button>
+            </>
+          ) : (
+            <>
+              <p>You get {name}.zip with {name}.rbxlx inside. Unzip it (double-click on most computers).</p>
+              <button className="btn primary" onClick={() => void downloadPlace()}>
+                <Glyph name="download" size={16} /> Download {name}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="pub-option">
+        <div className="pub-num">2</div>
+        <div>
+          <h4>Open it in Roblox Studio</h4>
+          <p>In Roblox Studio choose File → Open from File and pick {name}.rbxlx. Press Play to test your scripts.</p>
+        </div>
+      </div>
+      <div className="pub-option">
+        <div className="pub-num">3</div>
+        <div>
+          <h4>Publish</h4>
+          <p>File → Publish to Roblox. Next time, publish to the same game to update it.</p>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function PublishDialog({ onClose }: { onClose: () => void }) {
   const meta = useEditorUI((s) => s.meta);
   const [placeId, setPlaceId] = useState(meta?.publish?.placeId ?? '');
@@ -95,7 +151,7 @@ function PublishDialog({ onClose }: { onClose: () => void }) {
         <div>
           <h4>Download &amp; open in Roblox Studio</h4>
           <p>Works always. Download the .rbxlx, open it in Roblox Studio (File → Open from File), then File → Publish to Roblox.</p>
-          <button className="btn primary" onClick={downloadPlace}>
+          <button className="btn primary" onClick={() => void downloadPlace()}>
             <Glyph name="download" size={16} /> Download {meta?.name ?? 'game'}.rbxlx
           </button>
         </div>
@@ -181,13 +237,25 @@ function TopBar({ user, onPublish, onConnector }: { user: SessionUser | null; on
         </button>
       )}
       <span className={`save-state ${status}`}>
-        {status === 'offline' ? '● Offline — reconnecting' : status === 'connecting' ? 'Connecting…' : saving ? 'Saving…' : '✓ Saved'}
+        {status === 'offline'
+          ? __ARTIFACT__
+            ? '● Not saved — retrying'
+            : '● Offline — reconnecting'
+          : status === 'connecting'
+            ? __ARTIFACT__
+              ? 'Loading…'
+              : 'Connecting…'
+            : saving
+              ? 'Saving…'
+              : '✓ Saved'}
       </span>
       <span className="grow" />
-      <button className="top-btn" onClick={onConnector} title="Connect other Claude apps (MCP)">
-        <Glyph name="link" size={15} /> Connector
-      </button>
-      <button className="top-btn" onClick={downloadPlace} title="Download .rbxlx">
+      {!__ARTIFACT__ && (
+        <button className="top-btn" onClick={onConnector} title="Connect other Claude apps (MCP)">
+          <Glyph name="link" size={15} /> Connector
+        </button>
+      )}
+      <button className="top-btn" onClick={() => void downloadPlace()} title="Download .rbxlx">
         <Glyph name="download" size={15} /> Download
       </button>
       <button className="top-btn primary" onClick={onPublish}>
@@ -204,14 +272,16 @@ function TopBar({ user, onPublish, onConnector }: { user: SessionUser | null; on
               <span className="muted">@{user?.username}</span>
             </div>
             <a href="/">All games</a>
-            <button
-              onClick={async () => {
-                await api.logout();
-                location.href = '/login';
-              }}
-            >
-              Sign out
-            </button>
+            {!__ARTIFACT__ && (
+              <button
+                onClick={async () => {
+                  await api.logout();
+                  location.href = '/login';
+                }}
+              >
+                Sign out
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -408,7 +478,7 @@ export function Studio({ projectId, auth }: { projectId: string; auth: AuthStatu
         )}
       </div>
       <ContextMenu />
-      {dialog === 'publish' && <PublishDialog onClose={() => setDialog(null)} />}
+      {dialog === 'publish' && (__ARTIFACT__ ? <ExportDialog onClose={() => setDialog(null)} /> : <PublishDialog onClose={() => setDialog(null)} />)}
       {dialog === 'connector' && <ConnectorDialog onClose={() => setDialog(null)} />}
       {dialog === 'insert' && (
         <Modal title="Insert Object" onClose={() => setDialog(null)} width={420}>

@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProjectMeta } from '@shared/types';
 import { api, timeAgo, type AuthStatus, type ClaudeStatus } from '../api';
 import { ConnectorDialog } from '../components/Modal';
+import { askConfirm, askText } from '../components/Dialogs';
+import { fileBase, saveTextFile } from '../lib/files';
+import { storageKind, store } from '../local/store';
+import { getDraft, setDraft } from '../route';
 import { Glyph } from '../studio/icons';
+import { exportPlace } from '@shared/rbxlx';
 
 const TEMPLATE_ART: Record<string, string> = {
   baseplate: 'linear-gradient(160deg,#3c6e47 0%,#2b4f34 60%,#1d3524 100%)',
@@ -15,7 +20,13 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [templates, setTemplates] = useState<{ id: string; name: string; desc: string }[]>([]);
   const [claude, setClaude] = useState<ClaudeStatus | null>(null);
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPromptState] = useState(() => getDraft('dash'));
+  const setPrompt = (v: string) => {
+    setPromptState(v);
+    setDraft('dash', v);
+  };
+  const [storage, setStorage] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -29,6 +40,9 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
     void load();
     void api.templates().then(setTemplates);
     void api.claudeStatus().then(setClaude).catch(() => setClaude({ installed: false }));
+    if (__ARTIFACT__) void storageKind().then(setStorage);
+    const t = setTimeout(() => setSlow(true), 10000);
+    return () => clearTimeout(t);
   }, []);
 
   const create = async (template: string, name?: string, initialPrompt?: string) => {
@@ -37,6 +51,7 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
     try {
       const t = templates.find((x) => x.id === template);
       const meta = await api.createProject(name || (t ? `My ${t.name}` : 'My Game'), template);
+      if (initialPrompt) setPrompt('');
       navigate(`/studio/${meta.id}${initialPrompt ? `?prompt=${encodeURIComponent(initialPrompt)}` : ''}`);
     } catch (e) {
       setError((e as Error).message);
@@ -83,12 +98,20 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
         <span className="grow" />
         <span className={`pill ${claudeReady ? 'ok' : 'bad'}`} title={claude?.message}>
           <span className="dot" />
-          {claude === null ? 'Checking Claude…' : claudeReady ? `Claude connected${claude.version ? ` · ${claude.version.split(' ')[0]}` : ''}` : 'Claude not connected'}
+          {claude === null
+            ? 'Checking Claude…'
+            : claudeReady
+              ? __ARTIFACT__
+                ? 'Claude · your claude.ai plan'
+                : `Claude connected${claude.version ? ` · ${claude.version.split(' ')[0]}` : ''}`
+              : 'Claude not connected'}
         </span>
-        <button className="top-btn" onClick={() => setConnector(true)}>
-          <Glyph name="link" size={15} /> Connector
-        </button>
-        <div className="user-chip">
+        {!__ARTIFACT__ && (
+          <button className="top-btn" onClick={() => setConnector(true)}>
+            <Glyph name="link" size={15} /> Connector
+          </button>
+        )}
+        {!__ARTIFACT__ && <div className="user-chip">
           {auth.user?.avatar ? <img src={auth.user.avatar} alt="" /> : <span className="avatar-letter">{(auth.user?.displayName ?? '?')[0]}</span>}
           <span>{auth.user?.displayName}</span>
           <button
@@ -101,7 +124,7 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
           >
             <Glyph name="logout" size={15} />
           </button>
-        </div>
+        </div>}
       </header>
 
       <main className="dash-main">
@@ -124,8 +147,14 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
           </form>
           {!claudeReady && claude && (
             <div className="notice warn">
-              Claude Code isn’t connected yet — run <code>claude auth login</code> in a terminal on this computer (uses your Claude Pro/Max plan, no API key). You can still build
-              by hand.
+              {__ARTIFACT__ ? (
+                <>Claude can’t be reached from this view. Open this page on claude.ai while signed in to build with Claude. You can still build by hand.</>
+              ) : (
+                <>
+                  Claude Code isn’t connected yet — run <code>claude auth login</code> in a terminal on this computer (uses your Claude Pro/Max plan, no API key). You can
+                  still build by hand.
+                </>
+              )}
             </div>
           )}
           {error && <div className="notice err">{error}</div>}
@@ -164,8 +193,25 @@ export function Dashboard({ auth, navigate }: { auth: AuthStatus; navigate: (to:
             <span className="grow" />
             {(projects?.length ?? 0) > 4 && <input className="search" placeholder="Search games" value={query} onChange={(e) => setQuery(e.target.value)} />}
           </div>
+          {__ARTIFACT__ && storage && (
+            <p className="storage-note">
+              {storage === 'account' ? (
+                <>
+                  Saved to <b>your claude.ai account</b>, visible only to you. Download a game to open it in Roblox Studio.
+                </>
+              ) : storage === 'browser' ? (
+                <>
+                  Saved <b>in this browser only</b> (sign in on claude.ai to keep games in your account). Download games you want to keep.
+                </>
+              ) : (
+                <>
+                  <b>Not saved</b>: this view can’t store anything, so games last until you close the page. Download your work.
+                </>
+              )}
+            </p>
+          )}
           {projects === null ? (
-            <div className="muted">Loading…</div>
+            <div className="muted">{slow ? 'Still connecting to your saved games…' : 'Loading…'}</div>
           ) : !projects.length ? (
             <div className="empty-state">No games yet. Pick a template above or describe one to Claude.</div>
           ) : (
@@ -206,10 +252,10 @@ function ProjectCard({ p, onOpen, onChanged }: { p: ProjectMeta; onOpen: () => v
   }, [menu]);
 
   return (
-    <div className="proj" onClick={onOpen}>
+    <div className={`proj ${menu ? 'menu-open' : ''}`} onClick={onOpen}>
       <div className="proj-thumb">
-        {thumbOk ? (
-          <img src={`/api/projects/${p.id}/thumbnail?v=${p.updatedAt}`} alt="" loading="lazy" onError={() => setThumbOk(false)} />
+        {thumbOk && (!__ARTIFACT__ || p.thumb) ? (
+          <img src={__ARTIFACT__ ? p.thumb : `/api/projects/${p.id}/thumbnail?v=${p.updatedAt}`} alt="" loading="lazy" onError={() => setThumbOk(false)} />
         ) : (
           <div className="proj-ph" style={{ background: TEMPLATE_ART[p.template ?? ''] ?? TEMPLATE_ART.empty }} />
         )}
@@ -217,7 +263,7 @@ function ProjectCard({ p, onOpen, onChanged }: { p: ProjectMeta; onOpen: () => v
       <div className="proj-info">
         <div className="proj-name">{p.name}</div>
         <div className="proj-sub">
-          Edited {timeAgo(p.updatedAt)} · {p.instanceCount} objects · {p.scriptCount} scripts
+          Edited {timeAgo(p.updatedAt)} · {p.instanceCount ?? 0} objects · {p.scriptCount ?? 0} {p.scriptCount === 1 ? 'script' : 'scripts'}
         </div>
       </div>
       <div className="proj-menu" ref={ref} onClick={(e) => e.stopPropagation()}>
@@ -229,8 +275,8 @@ function ProjectCard({ p, onOpen, onChanged }: { p: ProjectMeta; onOpen: () => v
             <button onClick={onOpen}>Open</button>
             <button
               onClick={async () => {
-                const name = prompt('Rename game', p.name);
                 setMenu(false);
+                const name = await askText('Rename game', p.name, 'Rename');
                 if (name?.trim()) {
                   await api.renameProject(p.id, name.trim());
                   onChanged();
@@ -248,14 +294,26 @@ function ProjectCard({ p, onOpen, onChanged }: { p: ProjectMeta; onOpen: () => v
             >
               Duplicate
             </button>
-            <a href={`/api/projects/${p.id}/export.rbxlx`} onClick={() => setMenu(false)}>
-              Download .rbxlx
-            </a>
+            {__ARTIFACT__ ? (
+              <button
+                onClick={async () => {
+                  setMenu(false);
+                  const full = await store.load(p.id);
+                  if (full) await saveTextFile(`${fileBase(p.name)}.rbxlx`, exportPlace(full.doc));
+                }}
+              >
+                Download .rbxlx
+              </button>
+            ) : (
+              <a href={`/api/projects/${p.id}/export.rbxlx`} onClick={() => setMenu(false)}>
+                Download .rbxlx
+              </a>
+            )}
             <button
               className="danger"
               onClick={async () => {
                 setMenu(false);
-                if (!confirm(`Delete “${p.name}”? This can’t be undone.`)) return;
+                if (!(await askConfirm(`Delete “${p.name}”? This can’t be undone.`, { title: 'Delete game', ok: 'Delete', danger: true }))) return;
                 await api.deleteProject(p.id);
                 onChanged();
               }}

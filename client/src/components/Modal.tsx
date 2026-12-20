@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
+import { askConfirm } from './Dialogs';
 import { Glyph } from '../studio/icons';
 
 export function Modal({ title, onClose, children, width = 480 }: { title: string; onClose: () => void; children: ReactNode; width?: number }) {
@@ -61,7 +62,7 @@ export function ConnectorDialog({ onClose }: { onClose: () => void }) {
             <button
               className="link-btn"
               onClick={async () => {
-                if (!confirm('Make a new connector link? The old one stops working.')) return;
+                if (!(await askConfirm('Make a new connector link? The old one stops working.', { ok: 'Make new link' }))) return;
                 await api.rotateConnector();
                 setInfo(await api.connector());
               }}

@@ -3,9 +3,10 @@
 import { CLASSES, isGui, isPart, isScript, isService } from '@shared/classes';
 import { cloneInst, descendants, getService, isAncestor, pathOf, uniqueName } from '@shared/doc';
 import { boundsOf, partsUnder, transformPart } from '@shared/geometry';
-import { exportModel } from '@shared/rbxlx';
+import { exportModel, exportPlace } from '@shared/rbxlx';
 import type { Doc, Inst, PropValue } from '@shared/types';
-import { downloadText } from '../api';
+import { fileBase, saveTextFile } from '../lib/files';
+import { ls } from '../lib/ls';
 import { editor, useEditorUI } from './editor';
 
 const ui = () => useEditorUI.getState();
@@ -118,7 +119,7 @@ export function copySelection() {
   if (!ids.length) return;
   const data: ClipData = { roots: ids, inst: {} };
   for (const id of ids) for (const d of descendants(editor.doc, id)) data.inst[d] = cloneInst(editor.doc.inst[d]);
-  localStorage.setItem('zest.clipboard', JSON.stringify(data));
+  ls.set('zest.clipboard', JSON.stringify(data));
   ui().log('info', `Copied ${ids.length} object(s)`);
 }
 
@@ -130,7 +131,7 @@ export function cutSelection() {
 export function paste(into = false) {
   let data: ClipData;
   try {
-    data = JSON.parse(localStorage.getItem('zest.clipboard') || 'null');
+    data = JSON.parse(ls.get('zest.clipboard') || 'null');
   } catch {
     return;
   }
@@ -241,17 +242,31 @@ export function exportSelectionModel() {
   const ids = roots(sel());
   if (!ids.length) return ui().log('warn', 'Select something to export as a model.');
   const name = editor.get(ids[0])!.name.replace(/[^\w-]+/g, '_') || 'model';
-  downloadText(`${name}.rbxmx`, exportModel(editor.doc, ids));
-  ui().log('info', `Exported ${pathOf(editor.doc, ids[0])}${ids.length > 1 ? ` and ${ids.length - 1} more` : ''} as ${name}.rbxmx — in Roblox Studio right-click a folder > Insert from File.`);
+  void saveTextFile(`${name}.rbxmx`, exportModel(editor.doc, ids)).then((r) => {
+    if (r.outcome === 'saved')
+      ui().log(
+        'info',
+        `Exported ${pathOf(editor.doc, ids[0])}${ids.length > 1 ? ` and ${ids.length - 1} more` : ''} as ${r.savedAs}` +
+          (r.savedAs.endsWith('.zip') ? ` — unzip it, then in Roblox Studio right-click a folder > Insert from File and pick ${name}.rbxmx.` : ' — in Roblox Studio right-click a folder > Insert from File.'),
+      );
+    else if (r.outcome !== 'declined') ui().log('warn', r.message ?? 'The model could not be saved.');
+  });
 }
 
-export function downloadPlace() {
+export async function downloadPlace(): Promise<void> {
   const meta = ui().meta;
   if (!meta) return;
-  const a = document.createElement('a');
-  a.href = `/api/projects/${meta.id}/export.rbxlx`;
-  a.click();
-  ui().log('info', 'Downloading .rbxlx — open it in Roblox Studio (File > Open from File), then File > Publish to Roblox.');
+  if (!__ARTIFACT__) {
+    const a = document.createElement('a');
+    a.href = `/api/projects/${meta.id}/export.rbxlx`;
+    a.click();
+    ui().log('info', 'Downloading .rbxlx — open it in Roblox Studio (File > Open from File), then File > Publish to Roblox.');
+    return;
+  }
+  const name = fileBase(meta.name);
+  const r = await saveTextFile(`${name}.rbxlx`, exportPlace(editor.doc));
+  if (r.outcome === 'saved') ui().log('info', `Saved ${r.savedAs} — unzip it, open ${name}.rbxlx in Roblox Studio (File > Open from File), then File > Publish to Roblox.`);
+  else if (r.outcome !== 'declined') ui().log('warn', r.message ?? 'The file could not be saved.');
 }
 
 export function selectAll() {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ls } from '../lib/ls';
 import { CLASSES, ENUMS, insertableGroups } from '@shared/classes';
 import type { PropValue } from '@shared/types';
 import {
@@ -298,7 +299,7 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
 ];
 
 export function Ribbon({ onPublish }: { onPublish: () => void }) {
-  const [tab, setTab] = useState<Tab>(() => (localStorage.getItem('zest.ribbon') as Tab) || 'home');
+  const [tab, setTab] = useState<Tab>(() => (ls.get('zest.ribbon') as Tab) || 'home');
   const tool = useEditorUI((s) => s.tool);
   const setTool = useEditorUI((s) => s.setTool);
   const playing = useEditorUI((s) => s.playing);
@@ -307,7 +308,7 @@ export function Ribbon({ onPublish }: { onPublish: () => void }) {
   const showGui = useEditorUI((s) => s.showGui);
   const ui = useEditorUI.getState;
 
-  useEffect(() => localStorage.setItem('zest.ribbon', tab), [tab]);
+  useEffect(() => ls.set('zest.ribbon', tab), [tab]);
 
   const toolsGroup = (
     <Group label="Tools">

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ls } from '../lib/ls';
 import { api } from '../api';
 import { setSpawnPointProvider } from './actions';
 import { editor, useEditorUI } from './editor';
@@ -123,7 +124,7 @@ export function Viewport() {
       if (!id || editor.docVersion === lastThumb || useEditorUI.getState().playing) return;
       lastThumb = editor.docVersion;
       try {
-        const data = scene.capture({ maxWidth: 480, quality: 0.75 });
+        const data = __ARTIFACT__ ? scene.capture({ maxWidth: 320, quality: 0.6, gui: false }) : scene.capture({ maxWidth: 480, quality: 0.75 });
         void api.saveThumb(id, data);
       } catch {
         /* ignore */
@@ -187,7 +188,7 @@ export function Viewport() {
 }
 
 function ViewHints() {
-  const [hide, setHide] = useState(() => localStorage.getItem('zest.hints') === '0');
+  const [hide, setHide] = useState(() => ls.get('zest.hints') === '0');
   if (hide) return null;
   return (
     <div className="view-hints">
@@ -196,7 +197,7 @@ function ViewHints() {
       </span>
       <button
         onClick={() => {
-          localStorage.setItem('zest.hints', '0');
+          ls.set('zest.hints', '0');
           setHide(true);
         }}
       >

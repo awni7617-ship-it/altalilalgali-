@@ -6,6 +6,8 @@ import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { applyPatch, cloneInst, emptyDoc, Tx } from '@shared/doc';
 import type { Change, Doc, Inst, Patch, ProjectMeta } from '@shared/types';
+import { ls } from '../lib/ls';
+import { store } from '../local/store';
 
 type Listener = (ids: Set<string> | 'all', source: 'local' | 'remote' | 'init') => void;
 
@@ -172,14 +174,85 @@ class Editor {
     this.outbox = [];
     // Deferred so a mount/unmount/mount (React StrictMode) opens just one socket.
     clearTimeout(this.openTimer);
-    this.openTimer = setTimeout(() => this.open(), 0);
+    this.openTimer = setTimeout(() => (__ARTIFACT__ ? void this.openLocal() : this.open()), 0);
   }
 
   disconnect() {
     this.closed = true;
     clearTimeout(this.openTimer);
+    if (__ARTIFACT__) void this.flushSave();
     this.ws?.close();
     this.ws = undefined;
+  }
+
+  // ---- artifact build: the place is loaded from and saved to the page's storage -------------
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  private savingNow?: Promise<void>;
+  private dirty = false;
+
+  private async openLocal() {
+    const ui = useEditorUI.getState();
+    const id = this.projectId;
+    ui.setStatus('connecting');
+    try {
+      const p = await store.load(id);
+      if (this.closed || this.projectId !== id) return;
+      if (!p) throw new Error('This game no longer exists.');
+      this.onMessage({ t: 'init', clientId: 'me', doc: p.doc, meta: p.meta });
+    } catch (e) {
+      if (this.projectId !== id) return;
+      ui.setStatus('offline');
+      ui.log('error', `Couldn’t open this game: ${(e as Error).message}`);
+    }
+  }
+
+  private scheduleSave(delay = 800) {
+    this.dirty = true;
+    useEditorUI.getState().setSaving(true);
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => void this.flushSave(), delay);
+  }
+
+  /** Save now if anything changed (artifact build). */
+  flushSave(): Promise<void> {
+    clearTimeout(this.saveTimer);
+    if (this.savingNow) return this.savingNow;
+    if (!this.dirty || !this.projectId) return Promise.resolve();
+    this.dirty = false;
+    const id = this.projectId;
+    const doc = this.doc;
+    const ui = useEditorUI.getState();
+    this.savingNow = store
+      .saveDoc(id, () => doc)
+      .then(() => {
+        if (ui.status === 'offline' && this.projectId === id) ui.setStatus('online');
+      })
+      .catch((e) => {
+        this.dirty = true;
+        const code = (e as { code?: string })?.code;
+        const why = code === 'quota_exceeded' ? 'your saved games are full; delete some old games' : (e as Error)?.message || code || 'unknown error';
+        ui.log('error', `Couldn’t save (${why}). Retrying…`);
+        ui.setStatus('offline');
+      })
+      .finally(() => {
+        this.savingNow = undefined;
+        if (this.dirty && this.projectId === id) this.scheduleSave(ui.status === 'offline' ? 8000 : 400);
+        else useEditorUI.getState().setSaving(false);
+      });
+    return this.savingNow;
+  }
+
+  /** Record a change Claude just made to this.doc (artifact build: the AI runs in the page). */
+  aiCommitted(patch: Patch) {
+    const entry = this.undoStack.find((e) => e.tx === patch.tx);
+    if (entry) entry.changes = mergeChanges(entry.changes, patch.changes);
+    else {
+      this.undoStack.push({ tx: patch.tx, label: `Claude: ${patch.label}`, changes: patch.changes, ai: true });
+      this.redoStack = [];
+    }
+    useEditorUI.getState().log('ai', patch.label);
+    this.send(patch);
+    this.emit(new Set(patch.changes.map((c) => c.id)), 'remote');
   }
 
   private open() {
@@ -264,6 +337,7 @@ class Editor {
   }
 
   private send(patch: Patch) {
+    if (__ARTIFACT__) return this.scheduleSave();
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.unacked.add(patch.tx);
       useEditorUI.getState().setSaving(true);
@@ -281,6 +355,9 @@ export const editor = new Editor();
 
 type AIListener = (ev: any) => void;
 const aiListeners = new Set<AIListener>();
+export function emitAIEvent(ev: any) {
+  aiListeners.forEach((l) => l(ev));
+}
 export function onAIEvent(fn: AIListener) {
   aiListeners.add(fn);
   return () => {
@@ -357,7 +434,7 @@ let selTimer: ReturnType<typeof setTimeout> | undefined;
 
 const saved = (() => {
   try {
-    return JSON.parse(localStorage.getItem('zest.ui') || '{}') as Partial<UIState>;
+    return ls.json<Partial<UIState>>('zest.ui', {});
   } catch {
     return {};
   }
@@ -432,5 +509,12 @@ export const useEditorUI = create<UIState>((set, get) => ({
 }));
 
 useEditorUI.subscribe((s) => {
-  localStorage.setItem('zest.ui', JSON.stringify({ moveSnap: s.moveSnap, rotateSnap: s.rotateSnap, panels: s.panels, showGui: s.showGui, showGrid: s.showGrid }));
+  ls.set('zest.ui', JSON.stringify({ moveSnap: s.moveSnap, rotateSnap: s.rotateSnap, panels: s.panels, showGui: s.showGui, showGrid: s.showGrid }));
 });
+
+// Save before the page goes away (artifact build).
+if (__ARTIFACT__) {
+  const flush = () => void editor.flushSave();
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
+}
