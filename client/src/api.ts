@@ -65,6 +65,23 @@ export interface AskBody {
   selection?: string[];
   /** Skill ids the user picked for this message. */
   skills?: string[];
+  /** Extra instructions for this message (Play mode). */
+  context?: string;
+}
+
+/** What's known about your Claude plan's limits. */
+export interface UsageWindow {
+  utilization?: number;
+  resetsAt?: number;
+  status: string;
+  at: number;
+}
+export interface UsageInfo {
+  /** By limit: five_hour, seven_day, … Empty until Claude has answered once. */
+  windows: Record<string, UsageWindow>;
+  today: { day: string; runs: number; ok: number };
+  /** The artifact can't see your plan's numbers, only when a limit is hit. */
+  exact?: boolean;
 }
 
 /** One answer with no tools (the thumbnail designer). */
@@ -104,6 +121,7 @@ const serverApi = {
     req<{ versionNumber?: number; universeId: string; placeId: string }>('POST', `/api/projects/${id}/publish`, body),
   askClaude: (body: OnceBody) => req<{ text: string; model: string }>('POST', '/api/claude/once', body),
   claudeStatus: (force = false) => req<ClaudeStatus>('GET', `/api/claude/status${force ? '?force=1' : ''}`),
+  usage: () => req<UsageInfo>('GET', '/api/claude/usage').then((u): UsageInfo => ({ ...u, exact: true })),
   settings: () => req<AppSettings>('GET', '/api/settings'),
   saveSettings: (s: SettingsChange) => req<AppSettings>('PATCH', '/api/settings', s),
   /** Small JSON values kept for you (thumbnail designs and the like). */

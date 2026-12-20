@@ -32,11 +32,28 @@ export function Viewport() {
     editor.setScreenshotHandler(async (opts) => scene.capture({ ...opts, maxWidth: 1280 }));
 
     const canvas = scene.renderer.domElement;
-    let down: { x: number; y: number; id?: string; shift: boolean; ctrl: boolean; alt: boolean; button: number; t: number } | null = null;
+    let down: { x: number; y: number; id?: string; shift: boolean; ctrl: boolean; alt: boolean; button: number; t: number; touch?: boolean } | null = null;
     let boxStart: { x: number; y: number } | null = null;
+    let fingers = 0;
+    // Fingers: a drag on empty space (or an unpicked part) turns the camera; only a part that is
+    // already picked can be dragged, so a stray swipe never moves things.
+    scene.cam.hitsPart = (x, y) => {
+      const hit = scene.raycast(x, y);
+      return !!hit && useEditorUI.getState().selection.includes(scene.selectableFor(hit.id, false));
+    };
+    scene.cam.busy = () => !!scene.tc.dragging || scene.resizing;
 
     const onDown = (e: PointerEvent) => {
       if (useEditorUI.getState().playing) return;
+      const touch = e.pointerType === 'touch';
+      if (touch && ++fingers > 1) {
+        // A second finger means pan/zoom: drop the tap or move the first finger started.
+        if (down) scene.endDrag();
+        down = null;
+        boxStart = null;
+        setBox(null);
+        return;
+      }
       canvas.focus();
       if (e.button !== 0 || e.altKey) {
         down = { x: e.clientX, y: e.clientY, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, button: e.button, t: Date.now() };
@@ -45,15 +62,16 @@ export function Viewport() {
       if (scene.tc.dragging || scene.tc.axis) return; // gizmo grabbed it
       if (scene.pointerDownHandles(e)) return;
       const hit = scene.raycast(e.clientX, e.clientY);
-      down = { x: e.clientX, y: e.clientY, id: hit?.id, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, button: 0, t: Date.now() };
+      down = { x: e.clientX, y: e.clientY, id: hit?.id, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey, button: 0, t: Date.now(), touch };
       if (hit) {
         const target = scene.selectableFor(hit.id, e.altKey);
         const ui = useEditorUI.getState();
+        if (touch && !ui.selection.includes(target)) return; // a tap picks it (on release); a swipe turns the camera
         if (!ui.selection.includes(target) && !down.ctrl && !down.shift) ui.select([target]);
         if (!down.ctrl && !down.shift && ui.tool !== 'scale') {
           scene.beginDragMove(e, hit.point);
         }
-      } else boxStart = { x: e.clientX, y: e.clientY };
+      } else if (!touch) boxStart = { x: e.clientX, y: e.clientY };
     };
 
     const onMove = (e: PointerEvent) => {
@@ -70,6 +88,7 @@ export function Viewport() {
     };
 
     const onUp = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') fingers = Math.max(0, fingers - 1);
       if (scene.pointerUpHandles()) {
         down = null;
         return;
@@ -104,7 +123,7 @@ export function Viewport() {
         const target = scene.selectableFor(d.id, d.alt);
         if (d.ctrl || d.shift) ui.select(ui.selection.includes(target) ? ui.selection.filter((x) => x !== target) : [...ui.selection, target]);
         else ui.select([target]);
-      }
+      } else if (d.touch) ui.select([]);
     };
 
     const onDbl = (e: MouseEvent) => {
@@ -119,6 +138,7 @@ export function Viewport() {
     canvas.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     canvas.addEventListener('dblclick', onDbl);
     canvas.addEventListener('pointerleave', onLeave);
 
@@ -147,6 +167,7 @@ export function Viewport() {
       canvas.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       canvas.removeEventListener('dblclick', onDbl);
       canvas.removeEventListener('pointerleave', onLeave);
       editor.setScreenshotHandler(undefined);
@@ -197,11 +218,18 @@ export function Viewport() {
 function ViewHints() {
   const [hide, setHide] = useState(() => ls.get('zest.hints') === '0');
   if (hide) return null;
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   return (
     <div className="view-hints">
-      <span>
-        <kbd>Right-drag</kbd> look · <kbd>WASD</kbd>/<kbd>QE</kbd> fly · <kbd>Wheel</kbd> zoom · <kbd>Middle-drag</kbd> pan · <kbd>Alt</kbd>+drag orbit · <kbd>F</kbd> focus
-      </span>
+      {touch ? (
+        <span>
+          <kbd>1 finger</kbd> turn · <kbd>2 fingers</kbd> move &amp; zoom · tap a part to pick it, then drag it to move it
+        </span>
+      ) : (
+        <span>
+          <kbd>Right-drag</kbd> look · <kbd>WASD</kbd>/<kbd>QE</kbd> fly · <kbd>Wheel</kbd> zoom · <kbd>Middle-drag</kbd> pan · <kbd>Alt</kbd>+drag orbit · <kbd>F</kbd> focus
+        </span>
+      )}
       <button
         onClick={() => {
           ls.set('zest.hints', '0');

@@ -814,6 +814,11 @@ export class StudioScene {
 
   private scaleDrag?: { axis: number; sign: number; id: string; startSize: number[]; startPos: number[]; dirW: THREE.Vector3; origin: THREE.Vector3; startT: number };
 
+  /** Whether a resize handle is being dragged. */
+  get resizing() {
+    return !!this.scaleDrag;
+  }
+
   /** Returns true if the pointer grabbed a resize handle. */
   pointerDownHandles(e: PointerEvent): boolean {
     if (!this.handles.children.length || e.button !== 0) return false;
@@ -1125,6 +1130,28 @@ export class StudioScene {
       if (inst && inst.p.CanCollide !== false) out.push({ mesh: v.obj as THREE.Mesh, inst });
     }
     return out;
+  }
+
+  /** The mesh drawn for a part, if it has one (Play view animations). */
+  meshOf(id: string): THREE.Mesh | undefined {
+    const v = this.visuals.get(id);
+    return v?.kind === 'part' ? (v.obj as THREE.Mesh) : undefined;
+  }
+
+  /** Redraw these instances from the place (undoes any animation on their meshes). */
+  refresh(ids: Iterable<string>) {
+    this.sync(new Set(ids));
+  }
+
+  /** Cheaper drawing for phones: fewer pixels and a smaller shadow map. */
+  setQuality(q: { pixelRatio: number; shadowSize: number }) {
+    this.renderer.setPixelRatio(q.pixelRatio);
+    if (this.sun.shadow.mapSize.x !== q.shadowSize) {
+      this.sun.shadow.mapSize.set(q.shadowSize, q.shadowSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    this.resize();
   }
 
   setPlaying(on: boolean) {

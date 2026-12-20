@@ -9,7 +9,7 @@ import { normalizeSkillPrefs } from '../shared/skills';
 import { cloneInst, Tx } from '../shared/doc';
 import { authRouter, getUser, requireUser } from './auth';
 import { canPublish, HOST, INTERNAL_MCP_TOKEN, IS_PROD, PORT, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin } from './config';
-import { askOnce, claudeStatus, EFFORTS, isRunning, MODELS, startRun, stopAll, stopRun } from './claude';
+import { askOnce, claudeStatus, EFFORTS, getUsage, isRunning, MODELS, startRun, stopAll, stopRun } from './claude';
 import { publishProject } from './publish';
 import { attachRealtime, broadcast, serverPatch } from './realtime';
 import {
@@ -220,6 +220,7 @@ api.post('/projects/:id/ai', async (req, res) => {
       image: typeof req.body?.image === 'string' ? req.body.image.replace(/^data:image\/\w+;base64,/, '') : undefined,
       selection: Array.isArray(req.body?.selection) ? req.body.selection : [],
       skills: Array.isArray(req.body?.skills) ? req.body.skills.filter((x: unknown) => typeof x === 'string').slice(0, 12) : [],
+      context: typeof req.body?.context === 'string' ? req.body.context.slice(0, 4000) : undefined,
     });
     res.json(out);
   } catch (e) {
@@ -262,6 +263,10 @@ api.post('/claude/once', async (req, res) => {
   } catch (e) {
     res.status(400).json({ error: (e as Error).message });
   }
+});
+
+api.get('/claude/usage', (_req, res) => {
+  res.json(getUsage());
 });
 
 api.get('/claude/status', async (req, res) => {

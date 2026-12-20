@@ -1,7 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ls } from '../lib/ls';
-import { canSaveFiles, fileBase } from '../lib/files';
-import { exportPlace } from '@shared/rbxlx';
 import { isScript } from '@shared/classes';
 import { api, type AuthStatus, type SessionUser } from '../api';
 import { ConnectorDialog, Modal } from '../components/Modal';
@@ -25,6 +23,7 @@ import { editor, useEditorUI, useInst, type Tool } from './editor';
 import { Explorer } from './Explorer';
 import { ClassIcon, Glyph } from './icons';
 import { Output } from './Output';
+import { RobloxDialog } from './PublishDialogs';
 import { Properties } from './Properties';
 import { InsertPalette, Ribbon } from './Ribbon';
 import { ScriptEditor } from './ScriptEditor';
@@ -74,125 +73,6 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 // ---- dialogs ----------------------------------------------------------------------------------
 
-/** Artifact build: there is no server to talk to Roblox, so the game goes out as a file. */
-function ExportDialog({ onClose }: { onClose: () => void }) {
-  const meta = useEditorUI((s) => s.meta);
-  const [canSave, setCanSave] = useState<boolean | null>(null);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => void canSaveFiles().then(setCanSave), []);
-  const name = fileBase(meta?.name ?? 'game');
-  return (
-    <Modal title="Put your game on Roblox" onClose={onClose} width={520}>
-      <div className="pub-option">
-        <div className="pub-num">1</div>
-        <div>
-          <h4>Download your game</h4>
-          {canSave === false ? (
-            <>
-              <p>This view can’t save files. Copy the place file instead, paste it into a plain-text editor and save it as {name}.rbxlx.</p>
-              <button
-                className="btn primary"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(exportPlace(editor.doc)).then(() => setCopied(true));
-                }}
-              >
-                {copied ? 'Copied' : 'Copy place file'}
-              </button>
-            </>
-          ) : (
-            <>
-              <p>You get {name}.zip with {name}.rbxlx inside. Unzip it (double-click on most computers).</p>
-              <button className="btn primary" onClick={() => void downloadPlace()}>
-                <Glyph name="download" size={16} /> Download {name}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="pub-option">
-        <div className="pub-num">2</div>
-        <div>
-          <h4>Open it in Roblox Studio</h4>
-          <p>In Roblox Studio choose File → Open from File and pick {name}.rbxlx. Press Play to test your scripts.</p>
-        </div>
-      </div>
-      <div className="pub-option">
-        <div className="pub-num">3</div>
-        <div>
-          <h4>Publish</h4>
-          <p>File → Publish to Roblox. Next time, publish to the same game to update it.</p>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-function PublishDialog({ onClose }: { onClose: () => void }) {
-  const meta = useEditorUI((s) => s.meta);
-  const [placeId, setPlaceId] = useState(meta?.publish?.placeId ?? '');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [canPublish, setCanPublish] = useState<boolean | null>(null);
-  useEffect(() => {
-    void api.settings().then((s) => setCanPublish(s.canPublish));
-  }, []);
-  const publish = async (versionType: 'Published' | 'Saved') => {
-    if (!meta) return;
-    setBusy(true);
-    setMsg(null);
-    try {
-      const out = await api.publish(meta.id, { placeId: placeId.trim(), versionType });
-      setMsg({ ok: true, text: `${versionType === 'Saved' ? 'Saved' : 'Published'}! Version ${out.versionNumber ?? '?'} of place ${out.placeId}.` });
-      useEditorUI.getState().log('info', `Published to Roblox place ${out.placeId} (version ${out.versionNumber ?? '?'})`);
-    } catch (e) {
-      setMsg({ ok: false, text: (e as Error).message });
-    }
-    setBusy(false);
-  };
-  return (
-    <Modal title="Put your game on Roblox" onClose={onClose} width={520}>
-      <div className="pub-option">
-        <div className="pub-num">1</div>
-        <div>
-          <h4>Download &amp; open in Roblox Studio</h4>
-          <p>Works always. Download the .rbxlx, open it in Roblox Studio (File → Open from File), then File → Publish to Roblox.</p>
-          <button className="btn primary" onClick={() => void downloadPlace()}>
-            <Glyph name="download" size={16} /> Download {meta?.name ?? 'game'}.rbxlx
-          </button>
-        </div>
-      </div>
-      <div className="pub-option">
-        <div className="pub-num">2</div>
-        <div>
-          <h4>Publish directly</h4>
-          {canPublish === false ? (
-            <p className="muted">
-              Direct publishing needs the <code>universe-places:write</code> scope. Set{' '}
-              <code>ROBLOX_OAUTH_SCOPES=openid profile universe-places:write</code> in your .env, restart Zest, sign out and sign in again, and pick
-              your experience when Roblox asks. See the README.
-            </p>
-          ) : (
-            <>
-              <p>Overwrites an existing place you own with this game. Find the Place ID in the Creator Dashboard or the game URL.</p>
-              <div className="row">
-                <input placeholder="Place ID, e.g. 1234567890" value={placeId} onChange={(e) => setPlaceId(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => e.stopPropagation()} />
-                <button className="btn" disabled={!placeId || busy} onClick={() => publish('Saved')} title="Save a version without making it live">
-                  Save
-                </button>
-                <button className="btn primary" disabled={!placeId || busy} onClick={() => publish('Published')}>
-                  {busy ? 'Publishing…' : 'Publish'}
-                </button>
-              </div>
-              {meta?.publish?.lastPublishedAt && <p className="muted small">Last published {new Date(meta.publish.lastPublishedAt).toLocaleString()} (v{meta.publish.lastVersion})</p>}
-            </>
-          )}
-          {msg && <div className={`notice ${msg.ok ? 'ok' : 'err'}`}>{msg.text}</div>}
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 // ---- top bar -----------------------------------------------------------------------------------
 
 function TopBar({
@@ -206,7 +86,7 @@ function TopBar({
   onPublish: () => void;
   onConnector: () => void;
   view: StudioView;
-  onView: (v: StudioView) => void;
+  onView: (v: StudioView | 'play') => void;
 }) {
   const meta = useEditorUI((s) => s.meta);
   const status = useEditorUI((s) => s.status);
@@ -268,11 +148,14 @@ function TopBar({
       </span>
       <span className="grow" />
       <div className="view-switch" role="tablist">
-        <button role="tab" aria-selected={view === 'build'} className={view === 'build' ? 'on' : ''} onClick={() => onView('build')} title="Build your game">
-          <Glyph name="part" size={15} /> Build
+        <button role="tab" aria-selected={false} onClick={() => onView('play')} aria-label="Play" title="Walk around your game while your AI team builds it">
+          <Glyph name="play" size={15} /> <span className="vs-label">Play</span>
         </button>
-        <button role="tab" aria-selected={view === 'thumbs'} className={view === 'thumbs' ? 'on' : ''} onClick={() => onView('thumbs')} title="Design the thumbnail and icon">
-          <Glyph name="image" size={15} /> Thumbnail
+        <button role="tab" aria-selected={view === 'build'} className={view === 'build' ? 'on' : ''} onClick={() => onView('build')} aria-label="Build" title="Build your game">
+          <Glyph name="part" size={15} /> <span className="vs-label">Build</span>
+        </button>
+        <button role="tab" aria-selected={view === 'thumbs'} className={view === 'thumbs' ? 'on' : ''} onClick={() => onView('thumbs')} aria-label="Thumbnail" title="Design the thumbnail and icon">
+          <Glyph name="image" size={15} /> <span className="vs-label">Thumbnail</span>
         </button>
       </div>
       <span className="grow" />
@@ -443,6 +326,8 @@ export function Studio({ projectId, auth, view = 'build', navigate }: { projectI
   useEffect(() => {
     editor.connect(projectId);
     useEditorUI.getState().set({ tabs: [], activeTab: 'scene', selection: [], playing: false, meta: null });
+    // A phone has room for the 3D view only: panels open as drawers from the View tab.
+    if (matchMedia('(max-width: 760px)').matches) useEditorUI.getState().set({ panels: { explorer: false, properties: false, output: false, ai: false } });
     return () => editor.disconnect();
   }, [projectId]);
 
@@ -463,12 +348,12 @@ export function Studio({ projectId, auth, view = 'build', navigate }: { projectI
       onPublish={() => setDialog('publish')}
       onConnector={() => setDialog('connector')}
       view={view}
-      onView={(v) => navigate(v === 'thumbs' ? `/studio/${projectId}/thumbnails` : `/studio/${projectId}`)}
+      onView={(v) => navigate(v === 'play' ? `/play/${projectId}` : v === 'thumbs' ? `/studio/${projectId}/thumbnails` : `/studio/${projectId}`)}
     />
   );
   const dialogs = (
     <>
-      {dialog === 'publish' && (__ARTIFACT__ ? <ExportDialog onClose={() => setDialog(null)} /> : <PublishDialog onClose={() => setDialog(null)} />)}
+      {dialog === 'publish' && <RobloxDialog onClose={() => setDialog(null)} />}
       {dialog === 'connector' && <ConnectorDialog onClose={() => setDialog(null)} />}
     </>
   );

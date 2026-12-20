@@ -9,6 +9,8 @@ import { newId, pathOf, type Tx } from '@shared/doc';
 import { systemPrompt } from '@shared/prompt';
 import { attachedSkillsText, pickSkills, READ_SKILL_SPEC, readSkill, skillCatalog, type Skill, type SkillPrefs } from '@shared/skills';
 import type { ChatMessage, ChatPart } from '@shared/types';
+import type { UsageInfo } from '../api';
+import { ls } from '../lib/ls';
 import { editor, emitAIEvent, useEditorUI } from '../studio/editor';
 import { activeRuns, loadSettings, LOCAL_MODELS } from './api';
 import { use, type Sample, type SampleError, type SampleOptions, type SampleTool, type Turn } from './runtime';
@@ -23,6 +25,42 @@ interface RunBody {
   selection?: string[];
   /** Skill ids picked for this message. */
   skills?: string[];
+  /** Extra instructions for this message (Play mode). */
+  context?: string;
+}
+
+// ---- usage: the page can't see your plan's numbers, only whether a limit was hit ---------------
+
+interface LocalUsage {
+  day: string;
+  runs: number;
+  ok: number;
+  /** When a usage limit was last hit (ms). */
+  limitedAt?: number;
+}
+const dayKey = () => new Date().toLocaleDateString('en-CA');
+function readUsage(): LocalUsage {
+  const u = ls.json<LocalUsage>('zest.usage', { day: dayKey(), runs: 0, ok: 0 });
+  return u.day === dayKey() ? u : { day: dayKey(), runs: 0, ok: 0, limitedAt: u.limitedAt };
+}
+function noteRun(ok: boolean, limited: boolean) {
+  const u = readUsage();
+  u.runs++;
+  if (ok) u.ok++;
+  if (limited) u.limitedAt = Date.now();
+  else if (ok) delete u.limitedAt;
+  ls.set('zest.usage', JSON.stringify(u));
+}
+/** For the Play view's usage card. */
+export function localUsage(): UsageInfo {
+  const u = readUsage();
+  // claude.ai doesn't say when a limit resets; treat a hit as fresh for 5 hours.
+  const limited = u.limitedAt && Date.now() - u.limitedAt < 5 * 3600_000;
+  return {
+    windows: u.limitedAt ? { five_hour: { status: limited ? 'rejected' : 'allowed', at: u.limitedAt } } : {},
+    today: { day: u.day, runs: u.runs, ok: u.ok },
+    exact: false,
+  };
 }
 
 const TIERS = new Set(['default', 'complex', 'quick']);
@@ -264,7 +302,12 @@ async function run(r: {
       ...past,
       {
         role: 'user' as const,
-        content: body.prompt + attachedSkillsText(r.skills, skillBudget) + gameContext(host.name, body.selection ?? [], treeLines, images.length > 0) + jsonRules,
+        content:
+          body.prompt +
+          attachedSkillsText(r.skills, skillBudget) +
+          gameContext(host.name, body.selection ?? [], treeLines, images.length > 0) +
+          (body.context ? `\n\n---\n${body.context}` : '') +
+          jsonRules,
       },
     ];
     let turns = build();
@@ -312,8 +355,13 @@ async function run(r: {
       }
       addText(typeof out?.reply === 'string' && out.reply.trim() ? out.reply : actions.length ? 'Done.' : '(no reply)');
     }
+    noteRun(true, false);
+    emitAIEvent({ kind: 'limits', info: { status: 'allowed' } });
   } catch (err) {
     const e = (err ?? {}) as SampleError;
+    const limited = e.code === 'rate_limited' && e.reason === 'usage_limit';
+    if (e.code !== 'cancelled' && !ctl.signal.aborted) noteRun(false, limited);
+    if (limited) emitAIEvent({ kind: 'limits', info: { status: 'rejected' } });
     if (e.code === 'cancelled' || ctl.signal.aborted) addText('\n\n_(stopped)_');
     else {
       if (e.code === 'refused') {

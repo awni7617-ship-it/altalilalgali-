@@ -1,14 +1,27 @@
 # 🍋 Zest Studio
 
-**Your own AI game studio for Roblox, just for you.** Sign in with your Roblox account, build games in a
-Roblox Studio–style editor in your browser, and let **Claude** build with you, using your
-**Claude Pro/Max subscription (no API key)**. When you're done, download the `.rbxlx` file and open it in Roblox
-Studio, or publish it straight to your Roblox place.
+**Your own AI game studio for Roblox, just for you, made for your iPhone.** Type what you want and you *join
+your game as a player* while a team of AI robots builds it around you. Everything runs on your
+**Claude Pro/Max subscription (no API key)**. A full Roblox Studio–style editor is one tap away. When you're done,
+download the `.rbxlx` file and open it in Roblox Studio, or publish it straight to your Roblox place.
 
 ![Zest Studio](docs/studio.png)
 
 ## What you get
 
+- **Play mode: you're in the game while the AI builds it.** Type an idea on the home screen ("a lava obby with
+  15 stages and a timer") and press **Build & play**. You spawn in as a player, and Claude does all the work:
+  - **Five robot helpers fly around the world** and build in front of you: Zip (lead), Bolt (builder), Nova
+    (VFX artist), Byte (scripter) and Pixel (UI designer). Each one flies to the new part it's working on,
+    with a speech bubble saying what it's doing, and the part pops in with sparkles when it's done.
+  - **Walk and jump** with an on-screen joystick and jump button (or WASD and Space). Drag to look around,
+    pinch to zoom, and **tap anything** to point at it ("make *this* bigger").
+  - **Usage left** in the top-left corner shows how much of your Claude plan is left (5-hour and weekly
+    windows, with reset times). Tap it for details.
+  - **Next-step ideas** after every build. Tap one and the team builds it.
+  - Particles, fire, smoke and sparkles play live; your game's ScreenGuis show on top.
+  - The ⋯ menu has Put it on Roblox, Download, Make a thumbnail, Open in Studio, team chat and Undo.
+  - Works great on iPhone: add it to your Home Screen to use it full screen.
 - **Studio-style editor.** 3D viewport, Explorer, Properties, Output, a ribbon (Home / Model / UI / View), move,
   scale and rotate tools with snapping, drag-to-place, copy/paste, group, anchor, lock, undo/redo, and a
   right-click Insert Object menu.
@@ -41,8 +54,10 @@ Studio, or publish it straight to your Roblox place.
 - **Script editor** with Luau highlighting, Roblox autocomplete and snippets, and auto `end` like Studio.
 - **UI preview.** ScreenGuis are drawn over the viewport (UDim2, anchor points, list/grid layouts, corners,
   strokes, gradients, padding). Click and drag to move them.
-- **Walk preview.** Press Play to walk and jump around your map with a blocky character. Scripts don't run
-  in the browser; test gameplay in Roblox Studio.
+- **Walk preview.** Press F5 in Studio to walk and jump around your map with a blocky character. Scripts don't
+  run in the browser; test gameplay in Roblox Studio.
+- **Touch-friendly Studio.** On a phone the panels slide over the 3D view. One finger turns the camera, two
+  fingers move and zoom, and you tap a part to pick it, then drag it to move it.
 - **Real Roblox files.** Export `.rbxlx` (whole place) or `.rbxmx` (selected models), and import your existing
   `.rbxlx` places. Things Zest doesn't edit (MeshParts, Unions, Terrain and so on) are kept and exported
   unchanged.
@@ -63,6 +78,9 @@ The same studio also runs as a claude.ai artifact, a page inside Claude. You don
 - **Your games and chats** are saved privately to your claude.ai account, so they follow you to any device. If
   that storage isn't available, they're saved in this browser instead, and the dashboard tells you which one is
   in use.
+- **Usage left:** a page inside Claude can't read your plan's exact percentages, so the usage card shows your
+  builds today and turns red if you hit a limit. It links to your claude.ai usage page for
+  the exact numbers. The self-hosted app shows the real 5-hour and weekly percentages.
 - **Skills, settings and thumbnails** work the same as in the self-hosted app. Designs are saved with your games,
   and **Design it for me** runs on your claude.ai plan.
 - **Download** gives you a `.zip` with the `.rbxlx` inside, because the artifact frame only saves some file types.
@@ -190,6 +208,16 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 | `F5` | Walk preview (Esc to stop) |
 | Alt+click | Select a part inside a model |
 
+## Play mode controls
+
+| On a phone | With a keyboard | Action |
+| --- | --- | --- |
+| Left-thumb joystick | `WASD` / arrow keys | Walk |
+| Jump button | `Space` | Jump |
+| Drag the world, pinch | Drag, mouse wheel | Look around, zoom |
+| Tap a part | Click a part | Point at it for your next message (`Esc` clears) |
+| ⋯ → Respawn | `R` | Back to the spawn |
+
 ## Thumbnail designer shortcuts
 
 | Keys | Action |
@@ -224,7 +252,8 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 
 - **"Claude not connected"**: run `claude auth login` in a terminal, then click *Check again* in the AI panel.
   If `claude` isn't found, set `CLAUDE_BIN` in `.env`.
-- **"You've hit your Claude usage limit"**: wait for it to reset (the AI panel shows when), or switch to Haiku.
+- **"You've hit your Claude usage limit"**: wait for it to reset (the usage card in Play mode shows when), or
+  switch to Haiku.
 - **Roblox sign-in says redirect mismatch**: the redirect URL in your Roblox app must exactly match
   `PUBLIC_URL/auth/callback`.
 
@@ -246,6 +275,11 @@ npm run typecheck
   server's MCP tools and the artifact.
 - `shared/skills/`: the built-in skills (one file per category), matching (`pickSkills`), and the
   `read_skill` tool. Add a skill by adding an entry to a category file. `tests/skills.test.ts` checks them all.
+- `client/src/play/`: Play mode. `world.ts` (the 3D world and input), `player.ts` (walking and collisions),
+  `team.ts` (the five robot helpers, their jobs and speech bubbles), `effects.ts` (live particles),
+  `chat.ts`, `usage.ts` and `PlayView.tsx` (the phone HUD). `shared/agents.ts` maps Claude's tool calls to the
+  helper who does them, and adds the Play-mode instructions (short replies plus `IDEAS:` next steps).
+- Usage: the server reads Claude Code's `rate_limit_event` messages and serves them at `GET /api/claude/usage`.
 - `shared/thumbs.ts` (design model, templates, Claude's design guide) and `client/src/thumbs/` (the designer,
   its 2D renderer and the Claude "design it" call). On the server, Claude's one-shot replies come from
   `POST /api/claude/once`, which runs `claude -p` with no tools.

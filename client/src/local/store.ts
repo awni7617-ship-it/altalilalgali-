@@ -329,6 +329,8 @@ export const store = {
   },
 
   async load(id: string): Promise<{ meta: ProjectMeta; doc: Doc } | null> {
+    // Let saves still running for this game finish first (e.g. right after leaving Play for Studio).
+    await queues.get(id)?.catch(() => undefined);
     const be = await backend();
     for (let attempt = 0; attempt < 2; attempt++) {
       const r = await be.getRec(id);

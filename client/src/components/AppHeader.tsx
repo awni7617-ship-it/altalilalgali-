@@ -12,6 +12,7 @@ const TABS = [
 
 export function AppHeader({ path, navigate, children }: { path: string; navigate: (to: string) => void; children?: ReactNode }) {
   return (
+    <>
     <header className="dash-head">
       <button className="brand" onClick={() => navigate('/')} title="Home">
         <span className="logo">Z</span>
@@ -28,5 +29,15 @@ export function AppHeader({ path, navigate, children }: { path: string; navigate
       <span className="grow" />
       {children}
     </header>
+    {/* Phones: the page tabs live at the bottom, under your thumb. */}
+    <nav className="tabbar" aria-label="Pages">
+      {TABS.map((t) => (
+        <button key={t.to} className={t.match(path) ? 'on' : ''} onClick={() => navigate(t.to)}>
+          <Glyph name={t.icon} size={21} />
+          <span>{t.label}</span>
+        </button>
+      ))}
+    </nav>
+    </>
   );
 }

@@ -131,6 +131,7 @@ export const localApi: ServerApi = {
       ? { installed: true, loggedIn: true, version: 'claude.ai' }
       : { installed: false, loggedIn: false, message: 'Claude can’t be reached from this view. Open the artifact on claude.ai while signed in.' };
   },
+  usage: async () => (await import('./ai')).localUsage(),
   settings: async (): Promise<AppSettings> => settingsView(await loadSettings()),
   saveSettings: async (s: SettingsChange) => settingsView(await saveLocalSettings(s)),
   kvGet: <T = unknown>(key: string) => kv.get<T>(key),

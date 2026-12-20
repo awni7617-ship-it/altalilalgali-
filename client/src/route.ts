@@ -1,6 +1,7 @@
 // Navigation. The self-hosted app uses real paths (/studio/<id>?prompt=…). A claude.ai artifact
 // can only carry a plain #name, so there a page is a hash word:
 //   /                          (no hash)
+//   /play/<id>                 #play-<id>
 //   /studio/<id>               #game-<id>
 //   /studio/<id>/thumbnails    #thumbs-<id>
 //   /settings, /settings/<tab> #prefs, #prefs-<tab>   (claude.ai keeps #settings for itself)
@@ -9,6 +10,7 @@
 import { setStartPrompt, takeStartPromptLocal } from './local/api';
 
 const HASH_TO_PATH: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^#play-([\w-]+)$/, (m) => `/play/${m[1]}`],
   [/^#game-([\w-]+)$/, (m) => `/studio/${m[1]}`],
   [/^#thumbs-([\w-]+)$/, (m) => `/studio/${m[1]}/thumbnails`],
   [/^#prefs(?:-([a-z]+))?$/, (m) => (m[1] ? `/settings/${m[1]}` : '/settings')],
@@ -16,6 +18,7 @@ const HASH_TO_PATH: [RegExp, (m: RegExpExecArray) => string][] = [
 ];
 
 const PATH_TO_HASH: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^\/play\/([\w-]+)/, (m) => `play-${m[1]}`],
   [/^\/studio\/([\w-]+)\/thumbnails\/?$/, (m) => `thumbs-${m[1]}`],
   [/^\/studio\/([\w-]+)/, (m) => `game-${m[1]}`],
   [/^\/settings\/([a-z]+)/, (m) => `prefs-${m[1]}`],
@@ -65,7 +68,7 @@ export function replace(to: string) {
 
 export const ROUTE_EVENT = __ARTIFACT__ ? 'hashchange' : 'popstate';
 
-/** The prompt typed on the dashboard, to send once the studio has loaded (read once). */
+/** The prompt typed on the home screen, to send once the game has loaded (read once). */
 export function takeStartPrompt(): string | null {
   if (__ARTIFACT__) return takeStartPromptLocal();
   const q = new URLSearchParams(location.search).get('prompt');

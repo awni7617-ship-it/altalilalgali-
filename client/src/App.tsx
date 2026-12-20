@@ -7,6 +7,7 @@ import { currentPath, go, ROUTE_EVENT } from './route';
 
 // The studio pulls in three.js and CodeMirror — load it only when a game is opened.
 const Studio = lazy(() => import('./studio/Studio').then((m) => ({ default: m.Studio })));
+const PlayView = lazy(() => import('./play/PlayView').then((m) => ({ default: m.PlayView })));
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })));
 const ThumbnailGallery = lazy(() => import('./pages/ThumbnailGallery').then((m) => ({ default: m.ThumbnailGallery })));
 
@@ -90,6 +91,13 @@ function Routes() {
   if (!auth) return <div className="boot"><div className="spinner" /></div>;
   if (!auth.user) return <Login auth={auth} onLocal={refresh} />;
 
+  const play = /^\/play\/([\w-]+)/.exec(path);
+  if (play)
+    return (
+      <Suspense fallback={<Loading text="Joining your game…" />}>
+        <PlayView key={play[1]} projectId={play[1]} auth={auth} navigate={navigate} />
+      </Suspense>
+    );
   const studio = /^\/studio\/([\w-]+)(\/thumbnails)?/.exec(path);
   if (studio)
     return (

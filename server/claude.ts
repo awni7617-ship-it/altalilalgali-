@@ -133,6 +133,8 @@ export interface RunOptions {
   selection?: string[];
   /** Skill ids the user picked for this message. */
   skills?: string[];
+  /** Extra instructions for this message (Play mode: where the player is, reply style). */
+  context?: string;
 }
 
 export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
@@ -209,6 +211,7 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   const sel = (opts.selection ?? []).map((id) => project.doc.inst[id]).filter(Boolean);
   if (sel.length) promptText += `\n\n[Currently selected in the editor: ${sel.slice(0, 20).map((i) => `${i.name} [${i.cls}] #${i.id}`).join(', ')}]`;
   promptText += attachedSkillsText(picked.skills);
+  if (opts.context) promptText += `\n\n---\n${opts.context}`;
   const content: unknown[] = [{ type: 'text', text: promptText }];
   if (opts.image) {
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: opts.image } });
@@ -297,6 +300,7 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
         break;
       }
       case 'rate_limit_event':
+        noteUsage(m.rate_limit_info);
         emit({ kind: 'limits', info: m.rate_limit_info });
         break;
       case 'result':
@@ -341,6 +345,7 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
       assistant.stats = { ...(assistant.stats ?? {}), error: msg.slice(0, 500) };
     }
     saveChat(opts.projectId);
+    countRun(!assistant.stats?.error && !run.stopped);
     emit({ kind: 'done', message: assistant, undoable: !!getAIHistory(opts.projectId)[runId] });
   };
   child.on('error', (e) => finish(null, e));
@@ -442,6 +447,8 @@ export async function askOnce(opts: OnceOptions): Promise<{ text: string; model:
         }
         if (m.type === 'assistant' && !m.parent_tool_use_id) {
           for (const b of m.message?.content ?? []) if (b.type === 'text' && b.text) text += b.text;
+        } else if (m.type === 'rate_limit_event') {
+          noteUsage(m.rate_limit_info);
         } else if (m.type === 'result') {
           result = m.is_error ? { text, error: String(m.result || m.subtype || 'error') } : { text: typeof m.result === 'string' && m.result ? m.result : text };
         }
@@ -477,4 +484,80 @@ export async function askOnce(opts: OnceOptions): Promise<{ text: string; model:
   } finally {
     onceRunning--;
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// Usage: what Claude Code reports about your plan's limits (rate_limit_event), kept per window
+// so the Play view can show how much is left. Claude Code only sends these with responses, so
+// the numbers are as of your last message.
+
+export interface UsageWindow {
+  /** Fraction used, 0..1 (can pass 1 a little). Absent when Claude Code didn't say. */
+  utilization?: number;
+  /** Unix seconds. */
+  resetsAt?: number;
+  status: string;
+  /** When we heard this (ms). */
+  at: number;
+}
+
+export interface UsageInfo {
+  windows: Record<string, UsageWindow>;
+  today: { day: string; runs: number; ok: number };
+}
+
+const usageFile = () => path.join(DATA_DIR, 'usage.json');
+let usage: UsageInfo | undefined;
+
+function loadUsage(): UsageInfo {
+  if (usage) return usage;
+  try {
+    const j = JSON.parse(fs.readFileSync(usageFile(), 'utf8')) as UsageInfo;
+    usage = { windows: j.windows && typeof j.windows === 'object' ? j.windows : {}, today: j.today ?? { day: '', runs: 0, ok: 0 } };
+  } catch {
+    usage = { windows: {}, today: { day: '', runs: 0, ok: 0 } };
+  }
+  return usage;
+}
+
+function saveUsage() {
+  try {
+    fs.writeFileSync(usageFile(), JSON.stringify(loadUsage()));
+  } catch {
+    /* not worth failing a run over */
+  }
+}
+
+const dayKey = () => new Date().toLocaleDateString('en-CA');
+
+function noteUsage(info: unknown) {
+  if (!info || typeof info !== 'object') return;
+  const i = info as { status?: unknown; resetsAt?: unknown; rateLimitType?: unknown; utilization?: unknown };
+  const kind = typeof i.rateLimitType === 'string' && i.rateLimitType ? i.rateLimitType : 'five_hour';
+  const u = loadUsage();
+  const prev = u.windows[kind];
+  u.windows[kind] = {
+    status: typeof i.status === 'string' ? i.status : prev?.status ?? 'allowed',
+    utilization: typeof i.utilization === 'number' && Number.isFinite(i.utilization) ? i.utilization : prev && prev.resetsAt === i.resetsAt ? prev.utilization : undefined,
+    resetsAt: typeof i.resetsAt === 'number' ? i.resetsAt : prev?.resetsAt,
+    at: Date.now(),
+  };
+  saveUsage();
+}
+
+function countRun(ok: boolean) {
+  const u = loadUsage();
+  if (u.today.day !== dayKey()) u.today = { day: dayKey(), runs: 0, ok: 0 };
+  u.today.runs++;
+  if (ok) u.today.ok++;
+  saveUsage();
+}
+
+export function getUsage(): UsageInfo {
+  const u = loadUsage();
+  const now = Date.now() / 1000;
+  // A window that has reset is fresh again.
+  const windows: Record<string, UsageWindow> = {};
+  for (const [k, w] of Object.entries(u.windows)) windows[k] = w.resetsAt && w.resetsAt < now ? { status: 'allowed', utilization: 0, at: w.at } : w;
+  return { windows, today: u.today.day === dayKey() ? u.today : { day: dayKey(), runs: 0, ok: 0 } };
 }

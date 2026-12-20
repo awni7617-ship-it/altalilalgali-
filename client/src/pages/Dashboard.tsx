@@ -8,6 +8,8 @@ import { fileBase, saveTextFile } from '../lib/files';
 import { storageKind, store } from '../local/store';
 import { getDraft, setDraft } from '../route';
 import { Glyph } from '../studio/icons';
+import { BotFace } from '../play/BotFace';
+import { AGENTS } from '@shared/agents';
 import { exportPlace } from '@shared/rbxlx';
 
 const TEMPLATE_ART: Record<string, string> = {
@@ -16,6 +18,22 @@ const TEMPLATE_ART: Record<string, string> = {
   simulator: 'linear-gradient(160deg,#5b8cff 0%,#9b6bff 100%)',
   empty: 'linear-gradient(160deg,#3a3f4b 0%,#23262d 100%)',
 };
+
+/** Game ideas for the home screen (tap one to fill the box, or let us pick). */
+const IDEAS = [
+  'A lava obby with 12 stages, checkpoints and a timer',
+  'A pet simulator with coins, eggs and a shop',
+  'A spooky haunted house with jump scares',
+  'A pizza shop tycoon with upgrades',
+  'A racing track with boost pads and a lap timer',
+  'Floating sky islands with waterfalls and bridges',
+  'A sword fighting arena with a leaderboard',
+  'A cozy town with a café, a park and a fountain',
+  'A rooftop parkour city at night with neon lights',
+  'A tower defense map with a winding path',
+  'An underwater base with glowing coral',
+  'A candy land obby with bouncy pads',
+];
 
 export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: string; navigate: (to: string) => void }) {
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
@@ -53,7 +71,7 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
       const t = templates.find((x) => x.id === template);
       const meta = await api.createProject(name || (t ? `My ${t.name}` : 'My Game'), template);
       if (initialPrompt) setPrompt('');
-      navigate(`/studio/${meta.id}${initialPrompt ? `?prompt=${encodeURIComponent(initialPrompt)}` : ''}`);
+      navigate(`/play/${meta.id}${initialPrompt ? `?prompt=${encodeURIComponent(initialPrompt)}` : ''}`);
     } catch (e) {
       setError((e as Error).message);
       setBusy('');
@@ -71,7 +89,7 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
       const xml = await file.text();
       const out = await api.importProject(file.name.replace(/\.rbx[lm]x$/i, ''), xml);
       if (out.warnings.length) console.info('Import notes:', out.warnings);
-      navigate(`/studio/${out.meta.id}`);
+      navigate(`/play/${out.meta.id}`);
     } catch (e) {
       setError((e as Error).message);
       setBusy('');
@@ -125,9 +143,17 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
 
       <main className="dash-main">
         <section className="hero">
+          <div className="hero-team" aria-hidden="true">
+            {AGENTS.map((a, i) => (
+              <span key={a.id} className="hero-bot" style={{ animationDelay: `${i * 0.18}s` }}>
+                <BotFace id={a.id} size={38} />
+              </span>
+            ))}
+          </div>
           <h1>
-            What are we building today{auth.user?.displayName && !auth.user.local ? `, ${auth.user.displayName}` : ''}?
+            What should we build{auth.user?.displayName && !auth.user.local ? `, ${auth.user.displayName}` : ''}?
           </h1>
+          <p className="hero-sub">Describe a game. Your AI team builds it around you while you run around in it.</p>
           <form
             className="hero-prompt"
             onSubmit={(e) => {
@@ -135,52 +161,62 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
               if (prompt.trim()) void create('baseplate', nameFromPrompt(prompt), prompt.trim());
             }}
           >
-            <Glyph name="sparkle" size={20} />
-            <input value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe a game — e.g. “a lava obby with 15 stages and a timer”" />
-            <button className="btn primary" disabled={!prompt.trim() || !!busy}>
-              {busy === 'baseplate' && prompt ? 'Creating…' : 'Build it'}
+            <textarea
+              value={prompt}
+              rows={2}
+              enterKeyHint="go"
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              placeholder="e.g. a lava obby with 15 stages and a timer"
+              aria-label="Describe your game"
+            />
+            <button className="btn primary build-btn" disabled={!prompt.trim() || !!busy}>
+              {busy === 'baseplate' && prompt ? (
+                'Creating…'
+              ) : (
+                <>
+                  Build &amp; play <Glyph name="play" size={15} />
+                </>
+              )}
             </button>
           </form>
+          <div className="hero-ideas">
+            <button
+              type="button"
+              className="hero-idea surprise"
+              disabled={!!busy}
+              onClick={() => {
+                const idea = IDEAS[Math.floor(Math.random() * IDEAS.length)];
+                setPrompt(idea);
+                void create('baseplate', nameFromPrompt(idea), idea);
+              }}
+            >
+              <Glyph name="wand" size={14} /> Surprise me
+            </button>
+            {IDEAS.slice(0, 6).map((idea) => (
+              <button type="button" key={idea} className="hero-idea" onClick={() => setPrompt(idea)}>
+                {idea}
+              </button>
+            ))}
+          </div>
           {!claudeReady && claude && (
             <div className="notice warn">
               {__ARTIFACT__ ? (
                 <>Claude can’t be reached from this view. Open this page on claude.ai while signed in to build with Claude. You can still build by hand.</>
               ) : (
                 <>
-                  Claude Code isn’t connected yet — run <code>claude auth login</code> in a terminal on this computer (uses your Claude Pro/Max plan, no API key). You can
+                  Claude Code isn’t connected yet. Run <code>claude auth login</code> in a terminal on this computer (it uses your Claude Pro/Max plan, no API key). You can
                   still build by hand.
                 </>
               )}
             </div>
           )}
           {error && <div className="notice err">{error}</div>}
-        </section>
-
-        <section>
-          <h2>Start from a template</h2>
-          <div className="templates">
-            {templates.map((t) => (
-              <button key={t.id} className="tpl" onClick={() => create(t.id)} disabled={!!busy}>
-                <div className="tpl-art" style={{ background: TEMPLATE_ART[t.id] ?? TEMPLATE_ART.empty }}>
-                  <TemplateArt id={t.id} />
-                </div>
-                <div className="tpl-info">
-                  <b>{busy === t.id ? 'Creating…' : t.name}</b>
-                  <span>{t.desc}</span>
-                </div>
-              </button>
-            ))}
-            <button className="tpl import" onClick={() => fileRef.current?.click()} disabled={!!busy}>
-              <div className="tpl-art">
-                <Glyph name="upload" size={34} />
-              </div>
-              <div className="tpl-info">
-                <b>{busy === 'import' ? 'Importing…' : 'Import .rbxlx'}</b>
-                <span>Open a place saved from Roblox Studio (or drop it here)</span>
-              </div>
-            </button>
-            <input ref={fileRef} type="file" accept=".rbxlx,.rbxl,.xml" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
-          </div>
         </section>
 
         <section>
@@ -209,15 +245,49 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
           {projects === null ? (
             <div className="muted">{slow ? 'Still connecting to your saved games…' : 'Loading…'}</div>
           ) : !projects.length ? (
-            <div className="empty-state">No games yet. Pick a template above or describe one to Claude.</div>
+            <div className="empty-state">No games yet. Describe one above and your team gets building.</div>
           ) : (
             <div className="projects">
               {shown.map((p) => (
-                <ProjectCard key={p.id} p={p} onOpen={() => navigate(`/studio/${p.id}`)} onThumbs={() => navigate(`/studio/${p.id}/thumbnails`)} onChanged={load} />
+                <ProjectCard
+                  key={p.id}
+                  p={p}
+                  onOpen={() => navigate(`/play/${p.id}`)}
+                  onStudio={() => navigate(`/studio/${p.id}`)}
+                  onThumbs={() => navigate(`/studio/${p.id}/thumbnails`)}
+                  onChanged={load}
+                />
               ))}
             </div>
           )}
         </section>
+        <section>
+          <h2>Or start from a template</h2>
+          <div className="templates">
+            {templates.map((t) => (
+              <button key={t.id} className="tpl" onClick={() => create(t.id)} disabled={!!busy}>
+                <div className="tpl-art" style={{ background: TEMPLATE_ART[t.id] ?? TEMPLATE_ART.empty }}>
+                  <TemplateArt id={t.id} />
+                </div>
+                <div className="tpl-info">
+                  <b>{busy === t.id ? 'Creating…' : t.name}</b>
+                  <span>{t.desc}</span>
+                </div>
+              </button>
+            ))}
+            <button className="tpl import" onClick={() => fileRef.current?.click()} disabled={!!busy}>
+              <div className="tpl-art">
+                <Glyph name="upload" size={34} />
+              </div>
+              <div className="tpl-info">
+                <b>{busy === 'import' ? 'Importing…' : 'Import .rbxlx'}</b>
+                <span>Open a place saved from Roblox Studio (or drop it here)</span>
+              </div>
+            </button>
+            <input ref={fileRef} type="file" accept=".rbxlx,.rbxl,.xml" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+          </div>
+        </section>
+
       </main>
       {connector && <ConnectorDialog onClose={() => setConnector(false)} />}
     </div>
@@ -236,7 +306,7 @@ function nameFromPrompt(text: string): string {
   return name.slice(0, 40) || 'My Game';
 }
 
-function ProjectCard({ p, onOpen, onThumbs, onChanged }: { p: ProjectMeta; onOpen: () => void; onThumbs: () => void; onChanged: () => void }) {
+function ProjectCard({ p, onOpen, onStudio, onThumbs, onChanged }: { p: ProjectMeta; onOpen: () => void; onStudio: () => void; onThumbs: () => void; onChanged: () => void }) {
   const [menu, setMenu] = useState(false);
   const [thumbOk, setThumbOk] = useState(true);
   const ref = useRef<HTMLDivElement>(null);
@@ -255,20 +325,28 @@ function ProjectCard({ p, onOpen, onThumbs, onChanged }: { p: ProjectMeta; onOpe
         ) : (
           <div className="proj-ph" style={{ background: TEMPLATE_ART[p.template ?? ''] ?? TEMPLATE_ART.empty }} />
         )}
+        <span className="proj-play" aria-hidden="true">
+          <Glyph name="play" size={16} />
+        </span>
       </div>
       <div className="proj-info">
         <div className="proj-name">{p.name}</div>
         <div className="proj-sub">
-          Edited {timeAgo(p.updatedAt)} · {p.instanceCount ?? 0} objects · {p.scriptCount ?? 0} {p.scriptCount === 1 ? 'script' : 'scripts'}
+          {timeAgo(p.updatedAt)}
+          <span className="proj-counts">
+            {' '}
+            · {p.instanceCount ?? 0} objects · {p.scriptCount ?? 0} {p.scriptCount === 1 ? 'script' : 'scripts'}
+          </span>
         </div>
       </div>
       <div className="proj-menu" ref={ref} onClick={(e) => e.stopPropagation()}>
-        <button className="icon-btn" onClick={() => setMenu(!menu)}>
+        <button className="icon-btn" onClick={() => setMenu(!menu)} aria-label={`More for ${p.name}`}>
           ⋯
         </button>
         {menu && (
           <div className="dropdown right">
-            <button onClick={onOpen}>Open</button>
+            <button onClick={onOpen}>Play &amp; build</button>
+            <button onClick={onStudio}>Open in Studio</button>
             <button onClick={onThumbs}>Thumbnail &amp; icon</button>
             <button
               onClick={async () => {

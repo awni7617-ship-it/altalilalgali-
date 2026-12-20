@@ -1,5 +1,6 @@
 // Studio-style camera: right-drag to look, middle-drag to pan, wheel zooms toward the cursor,
 // WASD/QE to fly (Shift = slow), F to focus the selection.
+// Touch: one finger on empty space orbits, two fingers pan and pinch to zoom.
 
 import * as THREE from 'three';
 
@@ -7,7 +8,9 @@ export class CameraController {
   yaw = 0;
   pitch = -0.4;
   readonly keys = new Set<string>();
-  private dragging: 'look' | 'pan' | 'orbit' | null = null;
+  private dragging: 'look' | 'pan' | 'orbit' | 'pinch' | null = null;
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinch = { dist: 1, mx: 0, my: 0, center: new THREE.Vector3() };
   private last = { x: 0, y: 0 };
   private moved = 0;
   private orbitCenter = new THREE.Vector3();
@@ -18,11 +21,16 @@ export class CameraController {
   /** Returns the world point under the cursor (for zoom-to-cursor), if any. */
   pickPoint?: (x: number, y: number) => THREE.Vector3 | undefined;
   onChange?: () => void;
+  /** Whether a part is under this point: a one-finger drag there moves the part, not the camera. */
+  hitsPart?: (x: number, y: number) => boolean;
+  /** Whether a gizmo or handle is being dragged right now (then a finger never turns the camera). */
+  busy?: () => boolean;
 
   constructor(public camera: THREE.PerspectiveCamera, private dom: HTMLElement) {
     dom.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
+    window.addEventListener('pointercancel', this.onUp);
     dom.addEventListener('wheel', this.onWheel, { passive: false });
     dom.addEventListener('contextmenu', this.onContext);
     window.addEventListener('keydown', this.onKey);
@@ -34,6 +42,7 @@ export class CameraController {
     this.dom.removeEventListener('pointerdown', this.onDown);
     window.removeEventListener('pointermove', this.onMove);
     window.removeEventListener('pointerup', this.onUp);
+    window.removeEventListener('pointercancel', this.onUp);
     this.dom.removeEventListener('wheel', this.onWheel);
     this.dom.removeEventListener('contextmenu', this.onContext);
     window.removeEventListener('keydown', this.onKey);
@@ -138,6 +147,7 @@ export class CameraController {
 
   private onDown = (e: PointerEvent) => {
     if (!this.enabled) return;
+    if (e.pointerType === 'touch') return this.touchDown(e);
     if (e.button === 2) this.dragging = 'look';
     else if (e.button === 1) {
       this.dragging = 'pan';
@@ -150,7 +160,64 @@ export class CameraController {
     this.last = { x: e.clientX, y: e.clientY };
   };
 
+  private touchDown(e: PointerEvent) {
+    this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.touches.size === 1) {
+      this.dragging = null;
+      if (!this.leftOrbit && this.hitsPart?.(e.clientX, e.clientY)) return;
+      this.dragging = 'orbit';
+      this.orbitCenter = this.pickPoint?.(e.clientX, e.clientY) ?? this.camera.position.clone().addScaledVector(this.forward(), 30);
+      this.moved = 0;
+      this.last = { x: e.clientX, y: e.clientY };
+    } else if (this.touches.size === 2) {
+      const [a, b] = [...this.touches.values()];
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      this.dragging = 'pinch';
+      this.moved = 99;
+      this.pinch = {
+        dist: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)),
+        mx,
+        my,
+        center: this.pickPoint?.(mx, my) ?? this.camera.position.clone().addScaledVector(this.forward(), 40),
+      };
+    }
+  }
+
+  private pinchMove() {
+    const [a, b] = [...this.touches.values()];
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const dist = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+    // Pan with the midpoint, like dragging the world under two fingers.
+    const toCenter = this.pinch.center.distanceTo(this.camera.position);
+    const s = Math.max(0.02, toCenter * 0.0016);
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    const pan = right.multiplyScalar(-(mx - this.pinch.mx) * s).addScaledVector(up, (my - this.pinch.my) * s);
+    this.camera.position.add(pan);
+    this.pinch.center.add(pan);
+    // Pinch: move toward (or away from) the point between the fingers.
+    const k = dist / this.pinch.dist;
+    const d = this.pinch.center.distanceTo(this.camera.position);
+    const step = Math.min(d - 1, d * (1 - 1 / k));
+    if (Number.isFinite(step) && Math.abs(step) > 1e-4) {
+      const dir = this.pinch.center.clone().sub(this.camera.position).normalize();
+      this.camera.position.addScaledVector(dir, step);
+    }
+    this.pinch.dist = dist;
+    this.pinch.mx = mx;
+    this.pinch.my = my;
+    this.apply();
+  }
+
   private onMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
+      this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.dragging && this.busy?.()) this.dragging = null;
+      if (this.dragging === 'pinch' && this.touches.size >= 2) return this.pinchMove();
+      if (this.dragging === 'pinch') return;
+    }
     if (!this.dragging) return;
     const dx = e.clientX - this.last.x;
     const dy = e.clientY - this.last.y;
@@ -176,7 +243,13 @@ export class CameraController {
     }
   };
 
-  private onUp = () => {
+  private onUp = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') {
+      this.touches.delete(e.pointerId);
+      // Lifting one of two fingers ends the gesture; it doesn't turn into an orbit.
+      if (this.touches.size === 0 || this.dragging === 'pinch') this.dragging = null;
+      return;
+    }
     this.dragging = null;
   };
 

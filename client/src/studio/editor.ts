@@ -166,11 +166,15 @@ class Editor {
   private openTimer?: ReturnType<typeof setTimeout>;
 
   connect(projectId: string) {
+    // Switching between Play and Studio reopens the same game: keep its undo history.
+    if (projectId !== this.projectId) {
+      this.undoStack = [];
+      this.redoStack = [];
+    }
     this.closed = false;
     this.projectId = projectId;
     this.doc = emptyDoc();
-    this.undoStack = [];
-    this.redoStack = [];
+    this.dirty = false;
     this.outbox = [];
     // Deferred so a mount/unmount/mount (React StrictMode) opens just one socket.
     clearTimeout(this.openTimer);
@@ -180,7 +184,15 @@ class Editor {
   disconnect() {
     this.closed = true;
     clearTimeout(this.openTimer);
-    if (__ARTIFACT__) void this.flushSave();
+    if (__ARTIFACT__ && this.dirty && this.projectId) {
+      // Queue one last save of exactly this doc. Saves for a game run in order and the next
+      // open waits for them, so switching views never reloads an older copy.
+      const id = this.projectId;
+      const doc = this.doc;
+      this.dirty = false;
+      clearTimeout(this.saveTimer);
+      void store.saveDoc(id, () => doc).catch((e) => useEditorUI.getState().log('error', `Couldn’t save: ${(e as Error)?.message ?? e}`));
+    }
     this.ws?.close();
     this.ws = undefined;
   }
@@ -253,6 +265,7 @@ class Editor {
     useEditorUI.getState().log('ai', patch.label);
     this.send(patch);
     this.emit(new Set(patch.changes.map((c) => c.id)), 'remote');
+    aiPatchListeners.forEach((l) => l(patch));
   }
 
   private open() {
@@ -304,6 +317,7 @@ class Editor {
           ui.log('ai', patch.label);
         }
         this.emit(touched, 'remote');
+        if (patch.origin === 'ai') aiPatchListeners.forEach((l) => l(patch));
         break;
       }
       case 'ack':
@@ -352,6 +366,15 @@ class Editor {
 
 export const editor = new Editor();
 (window as unknown as { editor: Editor }).editor = editor;
+
+/** Changes Claude made (both builds), after they're applied and drawn: the Play view's bots act them out. */
+const aiPatchListeners = new Set<(patch: Patch) => void>();
+export function onAIPatch(fn: (patch: Patch) => void) {
+  aiPatchListeners.add(fn);
+  return () => {
+    aiPatchListeners.delete(fn);
+  };
+}
 
 type AIListener = (ev: any) => void;
 const aiListeners = new Set<AIListener>();
