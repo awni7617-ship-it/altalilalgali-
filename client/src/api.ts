@@ -1,6 +1,7 @@
 import type { RobloxAvatarInfo } from '@shared/avatar';
 import type { Speed } from '@shared/livebuild';
 import type { ChatMessage, ProjectMeta } from '@shared/types';
+import type { Jobs } from '@shared/jobs';
 import type { SkillPrefs } from '@shared/skills';
 import { localApi } from './local/api';
 
@@ -73,6 +74,24 @@ export interface AskBody {
   context?: string;
   /** Where it was sent from: Play asks for next-step ideas. */
   mode?: 'play' | 'studio';
+  /** Finish the build that was cut off (the prompt is made from it). */
+  resume?: boolean;
+  /** Claude is busy: run this one next. */
+  queue?: boolean;
+}
+
+/** A message waiting for Claude to finish the one before. */
+export interface QueuedAsk {
+  id: string;
+  prompt: string;
+  at: number;
+}
+
+export interface ChatView {
+  messages: ChatMessage[];
+  running: boolean;
+  undoable: string[];
+  queue?: QueuedAsk[];
 }
 
 /** What's known about your Claude plan's limits. */
@@ -118,11 +137,14 @@ const serverApi = {
   duplicateProject: (id: string) => req<ProjectMeta>('POST', `/api/projects/${id}/duplicate`),
   exportModel: (id: string, ids: string[]) => req<string>('POST', `/api/projects/${id}/export-model`, { ids }),
   saveThumb: (id: string, jpeg: string) => req('POST', `/api/projects/${id}/thumbnail`, { jpeg }),
-  chat: (id: string) => req<{ messages: ChatMessage[]; running: boolean; undoable: string[] }>('GET', `/api/projects/${id}/chat`),
+  chat: (id: string) => req<ChatView>('GET', `/api/projects/${id}/chat`),
   undoAI: (id: string, tx: string) => req<{ ok: boolean; count: number }>('POST', `/api/projects/${id}/ai/undo`, { tx }),
   clearChat: (id: string) => req('DELETE', `/api/projects/${id}/chat`),
-  askAI: (id: string, body: AskBody) => req<{ runId: string }>('POST', `/api/projects/${id}/ai`, body),
+  askAI: (id: string, body: AskBody) => req<{ runId?: string; queued?: number }>('POST', `/api/projects/${id}/ai`, body),
   stopAI: (id: string) => req('POST', `/api/projects/${id}/ai/stop`),
+  unqueueAI: (id: string, item: string) => req('DELETE', `/api/projects/${id}/ai/queue/${encodeURIComponent(item)}`),
+  /** What each game's latest build is doing (also while no page is open). */
+  jobs: () => req<{ value: Jobs | null }>('GET', '/api/kv/jobs').then((r) => r.value ?? {}),
   publish: (id: string, body: { placeId: string; universeId?: string; versionType?: string }) =>
     req<{ versionNumber?: number; universeId: string; placeId: string }>('POST', `/api/projects/${id}/publish`, body),
   askClaude: (body: OnceBody) => req<{ text: string; model: string }>('POST', '/api/claude/once', body),

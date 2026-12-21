@@ -21,6 +21,11 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
   - **You always know what's happening.** A build bar above the prompt shows who is working and on what
     ("Bolt: Building Obby · 3 steps · 24 new"), a running timer, and a stop button. While Claude is still
     planning it says so, and if something takes unusually long it tells you and offers to stop.
+  - **Send it and leave.** Lock your phone or close the browser and the build carries on on your computer. When
+    you come back, the home screen shows it as finished (or still going), and the game says "Finished while you
+    were away". The computer is kept awake while Claude builds. In the claude.ai artifact this works
+    differently, see [below](#zest-studio-as-a-claude-artifact-nothing-to-install).
+  - **Line up more messages.** Send another while the team is busy and it goes next (up to five).
   - **Next-step ideas** after every build. Tap one and the team builds it.
   - **You play as your own avatar.** Characters are made in Blender (see `blender/`): a blocky 15-part body
     with idle, walk, run, jump, fall and fly animations, plus emotes (wave, cheer, dance, point, think, sit)
@@ -101,6 +106,12 @@ The same studio also runs as a claude.ai artifact, a page inside Claude. You don
   whole game, so Fast and Balanced skip tool steps entirely. Claude writes the whole change as a stream of small
   JSON steps, and each one runs in your game as soon as it's complete. A picture of the viewport is only sent
   once there's something to see.
+- **Leaving mid-build:** a page inside Claude can only ask Claude for things while the page is alive. A build
+  carries on while you look around the app (the home screen shows it going), and the screen is kept on where
+  the browser allows it. If you lock the phone or close the page, the build pauses. Everything made so far is
+  saved, and it picks up by itself when you open the page or the game again, or when you tap **Keep building**.
+  Opening another game pauses it too. Messages waiting in line are kept only while the page is open. For builds
+  that finish with the phone off, use the self-hosted app.
 - **Claude** runs on your claude.ai plan. The first time you ask it to build, Claude asks you to allow it. The
   model picker offers *Balanced* and *Most capable*, plus Opus, Sonnet and Haiku by name. If a named model isn't
   offered there, it falls back to the closest tier and says so under the reply.
@@ -215,6 +226,11 @@ your laptop, school computer or tablet, keep Zest running at home and open it re
 - set `PUBLIC_URL` to the address you'll use, e.g. `https://zest.example.com`, and
 - add `PUBLIC_URL/auth/callback` as a redirect URL in your Roblox OAuth app.
 
+Builds run on that computer, not in the browser, so you can send an idea from your phone and lock it. The
+computer has to stay on and connected. Zest stops it from going to sleep while Claude is building (closing a
+laptop's lid can still put it to sleep). If Zest or the computer restarts mid-build, the build shows as paused
+and **Keep building** finishes it.
+
 Roblox sign-in is required for remote access. "Continue without Roblox" only works on the computer running
 Zest.
 
@@ -278,6 +294,7 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 | `CLAUDE_MODEL` | Default model (`sonnet`) |
 | `CLAUDE_BIN` | Full path to `claude` if it isn't on your PATH |
 | `DATA_DIR` | Where projects are stored (default `./data`) |
+| `ZEST_KEEP_AWAKE` | `0` lets the computer go to sleep even while Claude is building |
 
 ## Good to know
 
@@ -303,7 +320,7 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 
 ```bash
 npm run dev        # server + hot-reloading client on http://localhost:3000
-npm test           # .rbxlx round-trip, document, effects, skills, thumbnail and avatar tests
+npm test           # .rbxlx round-trip, document, effects, skills, thumbnail, avatar and build-record tests
 npm run typecheck
 ```
 
@@ -318,6 +335,9 @@ npm run typecheck
 - `shared/livebuild.ts`: the live build format (one JSON step per line), the stream parser that pulls complete
   steps out of streamed text, and the speed settings. `client/src/studio/progress.ts` turns AI events into
   the build bar's phase, timer and stall notices.
+- `shared/jobs.ts`: each game's latest build (running, paused, done), kept under the `jobs` key, and the message
+  that asks Claude to finish a build that was cut off. The server writes it in `claude.ts`, the artifact in
+  `client/src/local/ai.ts` and `local/jobs.ts`; the home screen reads it through `client/src/lib/jobs.ts`.
 - `shared/skills/`: the built-in skills (one file per category), matching (`pickSkills`), and the
   `read_skill` tool. Add a skill by adding an entry to a category file. `tests/skills.test.ts` checks them all.
 - `client/src/play/`: Play mode. `world.ts` (the 3D world and input), `player.ts` (walking and collisions),

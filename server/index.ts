@@ -11,7 +11,7 @@ import { cloneInst, Tx } from '../shared/doc';
 import { authRouter, getUser, requireUser } from './auth';
 import { canPublish, DATA_DIR, HOST, INTERNAL_MCP_TOKEN, IS_PROD, PORT, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin } from './config';
 import { isUserId, RobloxAvatars } from './roblox';
-import { askOnce, claudeStatus, EFFORTS, getUsage, isRunning, MODELS, startRun, stopAll, stopRun } from './claude';
+import { ask, askOnce, claudeStatus, EFFORTS, forgetJob, getUsage, isRunning, MODELS, queueOf, recoverJobs, stopAll, stopRun, unqueue } from './claude';
 import { publishProject } from './publish';
 import { attachRealtime, broadcast, serverPatch } from './realtime';
 import {
@@ -127,6 +127,7 @@ api.patch('/projects/:id', (req, res) => {
 api.delete('/projects/:id', (req, res) => {
   stopRun(String(req.params.id));
   deleteProject(String(req.params.id));
+  forgetJob(String(req.params.id));
   res.json({ ok: true });
 });
 
@@ -175,7 +176,8 @@ api.post('/projects/:id/thumbnail', (req, res) => {
 
 api.get('/projects/:id/chat', (req, res) => {
   const chat = getChat(String(req.params.id));
-  res.json({ messages: chat.messages.slice(-200), running: isRunning(String(req.params.id)), undoable: Object.keys(getAIHistory(String(req.params.id))) });
+  const id = String(req.params.id);
+  res.json({ messages: chat.messages.slice(-200), running: isRunning(id), undoable: Object.keys(getAIHistory(id)), queue: queueOf(id) });
 });
 
 /** Undo everything one Claude reply changed. */
@@ -209,12 +211,13 @@ api.post('/projects/:id/ai', async (req, res) => {
   const p = projectOr404(req, res);
   if (!p) return;
   const prompt = String(req.body?.prompt ?? '').trim();
-  if (!prompt) {
+  const resume = req.body?.resume === true;
+  if (!prompt && !resume) {
     res.status(400).json({ error: 'Type a message first.' });
     return;
   }
   try {
-    const out = await startRun({
+    const out = await ask({
       projectId: p.meta.id,
       prompt: prompt.slice(0, 50000),
       model: req.body?.model,
@@ -223,7 +226,9 @@ api.post('/projects/:id/ai', async (req, res) => {
       selection: Array.isArray(req.body?.selection) ? req.body.selection : [],
       skills: Array.isArray(req.body?.skills) ? req.body.skills.filter((x: unknown) => typeof x === 'string').slice(0, 12) : [],
       context: typeof req.body?.context === 'string' ? req.body.context.slice(0, 4000) : undefined,
-      mode: req.body?.mode === 'play' ? 'play' : 'studio',
+      mode: req.body?.mode === 'play' ? 'play' : req.body?.mode === 'studio' ? 'studio' : resume ? undefined : 'studio',
+      resume,
+      queue: req.body?.queue === true,
     });
     res.json(out);
   } catch (e) {
@@ -233,6 +238,10 @@ api.post('/projects/:id/ai', async (req, res) => {
 
 api.post('/projects/:id/ai/stop', (req, res) => {
   res.json({ stopped: stopRun(String(req.params.id)) });
+});
+
+api.delete('/projects/:id/ai/queue/:item', (req, res) => {
+  res.json({ ok: unqueue(String(req.params.id), String(req.params.item)) });
 });
 
 api.post('/projects/:id/publish', async (req, res) => {
@@ -399,6 +408,7 @@ async function setupClient() {
 }
 
 await setupClient();
+recoverJobs();
 
 server.listen(PORT, HOST, () => {
   const local = `http://localhost:${PORT}`;

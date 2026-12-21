@@ -74,5 +74,7 @@ export interface ChatMessage {
   tx?: string;
   /** Skill guides attached to this turn (names). */
   skills?: string[];
-  stats?: { durationMs?: number; turns?: number; costUsd?: number; error?: string };
+  stats?: { durationMs?: number; turns?: number; costUsd?: number; error?: string; paused?: boolean };
+  /** Saved while Claude was still building (artifact): if the page closed, the build stopped here. */
+  pending?: boolean;
 }

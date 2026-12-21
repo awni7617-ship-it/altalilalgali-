@@ -2406,7 +2406,210 @@ img.you-pic {
   .link-card {
     flex-wrap: wrap;
   }
-  .link-card .btn.primary {
-    flex: 1;
+  .link-card-text {
+    min-width: calc(100% - 120px);
   }
+  .link-card .icon-btn {
+    order: 1;
+    align-self: flex-start;
+  }
+  .link-card .btn.primary {
+    order: 2;
+    flex: 1 1 100%;
+    justify-content: center;
+    min-height: 40px;
+  }
+}
+
+/* Home: builds that carry on while you're away. */
+.builds {
+  margin-bottom: 22px;
+}
+.builds .sec-head .small {
+  font-size: 12.5px;
+  text-align: right;
+  max-width: 420px;
+}
+.build-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.build-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bg1);
+  border: 1px solid var(--line);
+}
+.build-row.running {
+  background: linear-gradient(100deg, rgba(59, 156, 255, 0.14), rgba(59, 156, 255, 0.04));
+  border-color: rgba(59, 156, 255, 0.4);
+}
+.build-row.paused {
+  background: linear-gradient(100deg, rgba(245, 185, 66, 0.14), rgba(245, 185, 66, 0.04));
+  border-color: rgba(245, 185, 66, 0.45);
+}
+.build-row.done {
+  background: linear-gradient(100deg, rgba(60, 207, 126, 0.14), rgba(60, 207, 126, 0.04));
+  border-color: rgba(60, 207, 126, 0.45);
+}
+.build-row.failed {
+  border-color: rgba(255, 93, 93, 0.45);
+}
+.build-icon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 15px;
+  background: var(--bg3);
+}
+.build-row.paused .build-icon {
+  background: var(--warn);
+  color: #3a2800;
+  font-size: 12px;
+  letter-spacing: -1px;
+}
+.build-row.done .build-icon {
+  background: var(--ok);
+  color: #0d2a19;
+}
+.build-row.failed .build-icon {
+  background: var(--err);
+  color: #2a0d0d;
+}
+.spinner.small {
+  width: 20px;
+  height: 20px;
+  border-width: 2.5px;
+}
+.build-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  color: inherit;
+  font-size: 13.5px;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.build-text b {
+  font-size: 15px;
+}
+.build-status {
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+.build-prompt {
+  color: var(--text3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.build-err {
+  color: #ffb3b3;
+}
+.build-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 560px) {
+  .builds .sec-head {
+    flex-wrap: wrap;
+  }
+  .builds .sec-head .grow {
+    display: none;
+  }
+  .builds .sec-head h2 {
+    margin: 0;
+    width: 100%;
+  }
+  .builds .sec-head .small {
+    text-align: left;
+    margin: 4px 0 10px;
+  }
+  .build-row {
+    flex-wrap: wrap;
+  }
+  .build-actions {
+    width: 100%;
+  }
+  .build-actions .btn {
+    flex: 1;
+    min-height: 40px;
+    justify-content: center;
+  }
+}
+
+/* Game cards: what the team is up to in each game. */
+.proj-badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(20, 22, 30, 0.82);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.proj-badge.building {
+  background: rgba(36, 131, 232, 0.92);
+}
+.proj-badge.paused {
+  background: rgba(245, 185, 66, 0.95);
+  color: #3a2800;
+}
+.proj-badge.fresh {
+  background: rgba(60, 207, 126, 0.95);
+  color: #0d2a19;
+}
+
+/* Studio chat: a paused build, and messages waiting their turn. */
+.ai-paused {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 6px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 8px;
+  background: rgba(245, 185, 66, 0.12);
+  border: 1px solid rgba(245, 185, 66, 0.4);
+  font-size: 12px;
+}
+.ai-paused span {
+  flex: 1;
+  min-width: 0;
+}
+.ai-queue {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0 10px 6px;
+}
+.ai-queue .chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-queue .chip button {
+  margin-left: 4px;
+  color: inherit;
+  opacity: 0.7;
 }

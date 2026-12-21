@@ -9,20 +9,27 @@
 //   Claude is still writing. Every tool round would otherwise think and re-read everything.
 // - Step by step (Careful): Claude calls the tools itself over several rounds, so it can read
 //   scripts and check its work, at the cost of waiting for each round.
+//
+// Away and back: Claude can only work while this page runs. A build keeps going while you look
+// around the app (the game stays open, see editor.hold), and saves its progress as it goes. If
+// the page sleeps (phone locked, browser closed) the build pauses, and picks up where it stopped
+// the moment you're back: a new pass is told what was already done and finishes the rest.
 
 import { PLAY_REPLY_STYLE } from '@shared/agents';
 import { brief, runTool, TOOL_SPECS, treeText, type ToolHost } from '@shared/aitools';
 import { isScript } from '@shared/classes';
 import { liveRules, ObjectStream, parseStep, type Speed } from '@shared/livebuild';
+import { continuation, doneSteps, MAX_AUTO_RESUMES, originalPrompt, PAUSED_TEXT, shortSummary, type JobState, type PauseReason } from '@shared/jobs';
 import { newId, pathOf, type Tx } from '@shared/doc';
 import { systemPrompt } from '@shared/prompt';
 import { attachedSkillsText, pickSkills, READ_SKILL_SPEC, readSkill, skillCatalog, type Skill, type SkillPrefs } from '@shared/skills';
 import type { ChatMessage, ChatPart } from '@shared/types';
-import type { UsageInfo } from '../api';
+import type { QueuedAsk, UsageInfo } from '../api';
 import { ls } from '../lib/ls';
-import { editor, emitAIEvent, useEditorUI } from '../studio/editor';
+import { editor, emitAIEvent as emitEvent, useEditorUI } from '../studio/editor';
 import { activeRuns, loadSettings, LOCAL_MODELS } from './api';
 import { use, type Sample, type SampleError, type SampleOptions, type SampleTool, type Turn } from './runtime';
+import { patchJob, readLocalJobs } from './jobs';
 import { store } from './store';
 
 interface RunBody {
@@ -37,7 +44,13 @@ interface RunBody {
   /** Extra instructions for this message (Play mode). */
   context?: string;
   mode?: 'play' | 'studio';
+  /** Finish the build that was cut off. */
+  resume?: boolean;
+  queue?: boolean;
 }
+
+/** The conversation as it is right now, for a game Claude is building in (the store lags behind). */
+export const liveChats = new Map<string, () => ChatMessage[]>();
 
 /** Whether Claude has been asked anything in this view yet (the first call asks to allow it). */
 let askedBefore = false;
@@ -218,13 +231,51 @@ export function friendly(e: SampleError): string {
   }
 }
 
+/** Builds whose answer is out but still being saved, until they let go of the game. */
+const finishing = new Map<string, Promise<unknown>>();
+
+/** Ask Claude: now, or right after whatever is running or already waiting. */
+export async function ask(projectId: string, body: RunBody): Promise<{ runId?: string; queued?: number }> {
+  await finishing.get(projectId);
+  if (activeRuns.has(projectId) || queues.get(projectId)?.length) return { queued: enqueue(projectId, body) };
+  return startRun(projectId, body);
+}
+
 export async function startRun(projectId: string, body: RunBody): Promise<{ runId: string }> {
+  if (activeRuns.has(projectId)) throw new Error('Claude is still working on the last message.');
+  // Held from here, so two starts at once (a tap and an automatic pick-up) can't both go.
+  activeRuns.set(projectId, () => undefined);
+  try {
+    return await begin(projectId, body);
+  } catch (e) {
+    activeRuns.delete(projectId);
+    throw e;
+  }
+}
+
+async function begin(projectId: string, body: RunBody): Promise<{ runId: string }> {
   const sample = await use<Sample>('sample');
   if (!sample) throw new Error('Claude isn’t available in this view. Open this page on claude.ai while signed in.');
+  // The game may still be loading (you typed the idea on the home screen).
+  for (let i = 0; i < 40 && editor.projectId === projectId && !editor.isOpen(projectId); i++) await sleep(250);
+  if (!editor.isOpen(projectId)) throw new Error('Open the game first.');
   const settings = await loadSettings();
   const model = (body.model || settings.model || 'default').trim();
   const runId = `ai-${newId()}`;
   const history = await store.loadChat(projectId);
+  for (const m of history) if (m.pending) m.pending = false;
+  let resumes = 0;
+  if (body.resume) {
+    // Finish the build that was cut off: the same request, with what was already done.
+    const job = (await readLocalJobs())[projectId];
+    const lastUser = [...history].reverse().find((m) => m.role === 'user');
+    const original = job?.prompt || originalPrompt(lastUser?.text ?? '');
+    if (!original) throw new Error('There’s no build to continue.');
+    const tail = history[history.length - 1];
+    const c = continuation(original, doneSteps(tail?.role === 'assistant' ? tail : undefined, editor.doc));
+    body = { ...body, prompt: c.prompt, context: [c.context, body.context].filter(Boolean).join('\n\n'), mode: body.mode ?? job?.mode };
+    resumes = (job?.resumes ?? 0) + 1;
+  }
   const picked = pickSkills(body.prompt, settings.skills, body.skills);
   const userMsg: ChatMessage = { id: newId(), role: 'user', ts: Date.now(), text: body.prompt, image: !!body.image };
   const assistant: ChatMessage = {
@@ -237,17 +288,172 @@ export async function startRun(projectId: string, body: RunBody): Promise<{ runI
     skills: picked.skills.length ? picked.skills.map((s) => s.name) : undefined,
   };
   const ctl = new AbortController();
-  activeRuns.set(projectId, () => ctl.abort());
+  activeRuns.set(projectId, () => ctl.abort('user'));
+  liveChats.set(projectId, () => [...history, userMsg, { ...assistant, parts: (assistant.parts ?? []).map((p) => ({ ...p })) }]);
   // Events carry copies: the panel keeps its own state.
   const speed = settings.speed;
-  emitAIEvent({ kind: 'start', runId, user: { ...userMsg }, assistant: { ...assistant, parts: [] }, speed, firstCall: !askedBefore });
+  emitEvent({ kind: 'start', runId, user: { ...userMsg }, assistant: { ...assistant, parts: [] }, speed, firstCall: !askedBefore });
   askedBefore = true;
   void store.saveChat(projectId, [...history, userMsg]).catch(() => undefined);
-  void run({ sample, projectId, body, model, speed, history, userMsg, assistant, ctl, prefs: settings.skills, skills: picked.skills }).finally(() =>
-    activeRuns.delete(projectId),
+  void patchJob(projectId, {
+    name: useEditorUI.getState().meta?.name ?? 'Game',
+    prompt: originalPrompt(body.prompt).slice(0, 2000),
+    state: 'running',
+    startedAt: Date.now(),
+    endedAt: undefined,
+    steps: 0,
+    summary: undefined,
+    why: undefined,
+    resumes,
+    mode: body.mode,
+    model,
+  });
+  const work = run({ sample, projectId, body, model, speed, history, userMsg, assistant, ctl, prefs: settings.skills, skills: picked.skills })
+    .catch((): JobState => 'failed')
+    .then((state) => {
+      activeRuns.delete(projectId);
+      liveChats.delete(projectId);
+      finishing.delete(projectId);
+      return state;
+    });
+  works.set(projectId, work);
+  // Keep the game open while Claude builds (and for what comes next), even if you go to the home
+  // screen meanwhile.
+  editor.hold(
+    work.then((state) => afterRun(projectId, state)),
+    () => ctl.abort('switched'),
   );
   return { runId };
 }
+
+// ---- one after another, and picking up again ---------------------------------------------------
+
+interface Queued extends QueuedAsk {
+  body: RunBody;
+}
+const queues = new Map<string, Queued[]>();
+
+export const queueOf = (projectId: string): QueuedAsk[] => (queues.get(projectId) ?? []).map(({ id, prompt, at }) => ({ id, prompt, at }));
+const emitQueue = (projectId: string) => editor.projectId === projectId && emitEvent({ kind: 'queue', items: queueOf(projectId) });
+
+/** Claude is busy: this message goes next. */
+export function enqueue(projectId: string, body: RunBody): number {
+  const q = queues.get(projectId) ?? [];
+  if (q.length >= 5) throw new Error('Five messages are already waiting. Let the team catch up first.');
+  q.push({ id: newId(), prompt: body.prompt, at: Date.now(), body: { ...body, queue: false } });
+  queues.set(projectId, q);
+  emitQueue(projectId);
+  return q.length;
+}
+
+export function unqueue(projectId: string, id: string) {
+  const q = queues.get(projectId) ?? [];
+  queues.set(
+    projectId,
+    q.filter((x) => x.id !== id),
+  );
+  emitQueue(projectId);
+}
+
+const works = new Map<string, Promise<unknown>>();
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Resolves once the page is on screen. */
+const onScreen = () =>
+  new Promise<void>((resolve) => {
+    const look = () => {
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', look);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', look);
+    look();
+  });
+
+/** What follows a build. The game stays open until this settles. */
+async function afterRun(projectId: string, state: JobState) {
+  if (state === 'paused') {
+    // Asleep: carry on once you're back, also when you left from the home screen.
+    if (!editor.isOpen(projectId)) return;
+    await onScreen();
+    await sleep(1200);
+    await maybeResume(projectId);
+    return;
+  }
+  if (!queues.get(projectId)?.length) return;
+  if (state !== 'done') {
+    queues.delete(projectId);
+    emitQueue(projectId);
+    return;
+  }
+  await sleep(800);
+  await startNext(projectId);
+}
+
+/** Send the first message that is waiting. If Claude is busy, the end of that build calls this. */
+async function startNext(projectId: string) {
+  if (activeRuns.has(projectId) || !editor.isOpen(projectId)) return;
+  const next = queues.get(projectId)?.shift();
+  if (!next) return;
+  emitQueue(projectId);
+  await startRun(projectId, next.body).catch((e) => useEditorUI.getState().log('error', `Couldn’t send the next message: ${(e as Error).message}`));
+}
+
+/** Builds already picked up again in this visit (each pause is tried once by itself). */
+const autoTried = new Set<string>();
+
+/**
+ * A build that paused when the page slept picks up again by itself when you're back (a few times
+ * at most; after that, or after a restart, you tap Keep building). `force`: you tapped it.
+ */
+export async function maybeResume(projectId: string, force = false): Promise<boolean> {
+  if (!projectId || activeRuns.has(projectId) || document.visibilityState !== 'visible') return false;
+  const job = (await readLocalJobs())[projectId];
+  if (!job || job.state !== 'paused') return false;
+  const key = `${projectId}:${job.updatedAt}`;
+  if (!force && ((job.resumes ?? 0) >= MAX_AUTO_RESUMES || autoTried.has(key))) return false;
+  for (let i = 0; i < 60 && !editor.isOpen(projectId); i++) await sleep(250);
+  if (!editor.isOpen(projectId) || activeRuns.has(projectId) || (!force && autoTried.has(key))) return false;
+  autoTried.add(key);
+  try {
+    await startRun(projectId, { prompt: '', resume: true, mode: job.mode });
+    return true;
+  } catch (e) {
+    useEditorUI.getState().log('error', `Couldn’t pick the build up again: ${(e as Error).message}`);
+    return false;
+  }
+}
+
+/** The view opened a game: a build cut off when the page closed shows as paused (and picks up). */
+export async function checkCutOff(projectId: string, messages: ChatMessage[]): Promise<ChatMessage[]> {
+  if (activeRuns.has(projectId)) return messages;
+  const jobs = await readLocalJobs();
+  const job = jobs[projectId];
+  const last = messages[messages.length - 1];
+  const cut = last?.role === 'assistant' && !!last.pending;
+  if (cut) {
+    messages = [...messages.slice(0, -1), { ...last, pending: false, stats: { ...(last.stats ?? {}), paused: true }, parts: [...(last.parts ?? []), { type: 'text', text: PAUSED_TEXT.away }] }];
+    void store.saveChat(projectId, messages).catch(() => undefined);
+  }
+  if (cut && job?.state !== 'paused') await patchJob(projectId, { state: 'paused', why: 'away' });
+  if ((await readLocalJobs())[projectId]?.state === 'paused') setTimeout(() => void maybeResume(projectId), 1500);
+  else if (queues.get(projectId)?.length) setTimeout(() => void startNext(projectId), 1500);
+  return messages;
+}
+
+// Back to the page (phone unlocked, tab shown again): a paused build carries on.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const id = editor.projectId;
+  if (id && editor.isOpen(id)) setTimeout(() => void maybeResume(id), 1500);
+});
+
+/** Stop waiting on a build that went quiet after the page slept, and pick it up again now. */
+export function restartBuild(projectId: string) {
+  restartAsked.add(projectId);
+  activeRuns.get(projectId)?.();
+}
+const restartAsked = new Set<string>();
 
 async function run(r: {
   sample: Sample;
@@ -262,12 +468,70 @@ async function run(r: {
   prefs: SkillPrefs;
   /** Skill guides attached to this message. */
   skills: Skill[];
-}) {
+}): Promise<JobState> {
   const { sample, projectId, body, model, assistant, ctl, prefs } = r;
   const parts = assistant.parts!;
   const started = Date.now();
   let changed = false;
   let toolCalls = 0;
+  let finished = false;
+  // Claude's whole answer arrived (a stop or a switch right after that changes nothing).
+  let complete = false;
+  // Only this game's views hear about it (you may have opened another game meanwhile).
+  const emitAIEvent = (ev: Record<string, unknown>) => {
+    if (editor.projectId === projectId) emitEvent(ev);
+  };
+
+  // Progress is saved as it goes, so a page that goes away mid-build loses next to nothing.
+  let away = document.visibilityState === 'hidden';
+  let lastSaved = 0;
+  let saving: Promise<void> | null = null;
+  let saveAgain = false;
+  const saveProgress = (now = false) => {
+    void patchJob(projectId, { steps: toolCalls }, now);
+    if (saving) {
+      saveAgain ||= now;
+      return;
+    }
+    if (!now && Date.now() - lastSaved < 4000) return;
+    lastSaved = Date.now();
+    const steps = toolCalls;
+    const snap: ChatMessage = { ...assistant, parts: parts.map((p) => ({ ...p })), pending: true };
+    // The game first, then the chat: a cut-off chat must never list a step the saved game lacks.
+    saving = (async () => {
+      if (editor.isOpen(projectId)) await editor.flushSave();
+      await store.saveChat(projectId, [...r.history, r.userMsg, snap]);
+      await patchJob(projectId, { steps });
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        saving = null;
+        if (saveAgain && !finished) saveProgress(true);
+        saveAgain = false;
+      });
+  };
+  // Keep the screen on while Claude builds (where the browser allows it).
+  let wake: WakeLockSentinel | null = null;
+  const lockScreen = async () => {
+    try {
+      if (!wake && !finished && document.visibilityState === 'visible' && navigator.wakeLock) {
+        wake = await navigator.wakeLock.request('screen');
+        wake.addEventListener('release', () => (wake = null));
+      }
+    } catch {
+      /* not allowed here: fine */
+    }
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') {
+      away = true;
+      saveProgress(true);
+    } else void lockScreen();
+  };
+  const onHide = () => saveProgress(true);
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', onHide);
+  void lockScreen();
 
   const addText = (delta: string) => {
     const last = parts[parts.length - 1];
@@ -279,7 +543,7 @@ async function run(r: {
     emitAIEvent({ kind: 'text', delta });
   };
 
-  const gameOpen = () => editor.projectId === projectId && !!useEditorUI.getState().meta;
+  const gameOpen = () => editor.isOpen(projectId);
   const host: ToolHost = {
     get doc() {
       return editor.doc;
@@ -312,6 +576,7 @@ async function run(r: {
       part.ok = true;
       part.result = result.slice(0, 1500);
       emitAIEvent({ kind: 'tool_result', id, ok: true, result: part.result });
+      saveProgress();
       return result.length > 30000 ? `${result.slice(0, 30000)}\n… (cut; ask for less at a time)` : result;
     } catch (e) {
       const msg = (e as Error).message || String(e);
@@ -429,13 +694,14 @@ async function run(r: {
           },
         });
         applyModel(res);
+        finished = complete = true;
         if (stream.unfinished) problems.push('The last step was cut off before it was finished.');
         if (res.truncated || stream.unfinished) para('_(Claude ran out of room for this message. Say “continue” to finish.)_');
       } finally {
         // Whatever happened, say what was done.
         if (!steps && stream.stray.trim()) para(stream.stray.trim());
         if (doneText) para(doneText);
-        else if (changed && !ctl.signal.aborted) para('Done!');
+        else if (changed && finished) para('Done!');
         if (problems.length) {
           const what = problems.slice(0, 2).join('; ').slice(0, 300).replace(/[_*`]/g, ' ');
           para(`⚠️ ${problems.length === 1 ? 'One step' : `${problems.length} steps`} didn’t work (${what}). Say “fix it” and the team will sort it out.`);
@@ -451,28 +717,59 @@ async function run(r: {
       }));
       const res = await sample(turns, { ...opts, tools, onText: ({ delta }) => addText(delta) });
       applyModel(res);
+      finished = complete = true;
       if (res.truncated) addText('\n\n_(Claude ran out of room for this message. Say “continue” to finish.)_');
     }
     noteRun(true, false);
     emitAIEvent({ kind: 'limits', info: { status: 'allowed' } });
   } catch (err) {
     const e = (err ?? {}) as SampleError;
+    const reason = ctl.signal.aborted ? ctl.signal.reason : undefined;
+    const restart = restartAsked.delete(projectId);
+    // Paused, not failed: you opened another game, asked to pick it up again, or the page slept
+    // and the connection to Claude dropped meanwhile.
+    const HARD = ['refused', 'not_granted', 'sampling_disabled', 'capability_disabled', 'capability_removed', 'not_declared', 'prompt_too_large', 'rate_limited', 'image_rejected', 'images_unavailable', 'invalid_json', 'session_expired'];
+    const why: PauseReason | undefined =
+      reason === 'switched' ? 'switched' : restart || (!ctl.signal.aborted && (away || document.visibilityState === 'hidden') && !HARD.includes(String(e.code))) ? 'away' : undefined;
     const limited = e.code === 'rate_limited' && e.reason === 'usage_limit';
-    if (e.code !== 'cancelled' && !ctl.signal.aborted) noteRun(false, limited);
-    if (limited) emitAIEvent({ kind: 'limits', info: { status: 'rejected' } });
-    if (e.code === 'cancelled' || ctl.signal.aborted) addText('\n\n_(stopped)_');
-    else {
-      if (e.code === 'refused') {
-        // The partial answer is withdrawn.
-        for (let i = parts.length - 1; i >= 0; i--) if (parts[i].type === 'text') parts.splice(i, 1);
+    if (why) {
+      addText(`\n\n${PAUSED_TEXT[why]}`);
+      assistant.stats = { ...(assistant.stats ?? {}), paused: true };
+    } else {
+      if (e.code !== 'cancelled' && !ctl.signal.aborted) noteRun(false, limited);
+      if (limited) emitAIEvent({ kind: 'limits', info: { status: 'rejected' } });
+      if (e.code === 'cancelled' || ctl.signal.aborted) addText('\n\n_(stopped)_');
+      else {
+        if (e.code === 'refused') {
+          // The partial answer is withdrawn.
+          for (let i = parts.length - 1; i >= 0; i--) if (parts[i].type === 'text') parts.splice(i, 1);
+        }
+        parts.push({ type: 'text', text: friendly(e) });
+        assistant.stats = { error: String(e.code ?? e.message ?? 'error') };
       }
-      parts.push({ type: 'text', text: friendly(e) });
-      assistant.stats = { error: String(e.code ?? e.message ?? 'error') };
     }
   }
+  finished = true;
+  document.removeEventListener('visibilitychange', onVisibility);
+  window.removeEventListener('pagehide', onHide);
+  void (wake as WakeLockSentinel | null)?.release().catch(() => undefined);
 
+  const paused = !!assistant.stats?.paused;
+  const state: JobState = paused ? 'paused' : assistant.stats?.error ? 'failed' : ctl.signal.aborted && !complete ? 'stopped' : 'done';
   assistant.stats = { ...(assistant.stats ?? {}), durationMs: Date.now() - started, turns: toolCalls };
   if (!parts.length) parts.push({ type: 'text', text: '(no reply)' });
-  emitAIEvent({ kind: 'done', message: { ...assistant, parts: parts.map((p) => ({ ...p })) }, undoable: changed && editor.hasUndoGroup(assistant.tx!) });
-  await store.saveChat(projectId, [...r.history, r.userMsg, assistant]).catch(() => undefined);
+  finishing.set(projectId, works.get(projectId) ?? Promise.resolve());
+  emitAIEvent({ kind: 'done', message: { ...assistant, parts: parts.map((p) => ({ ...p })) }, undoable: changed && editor.hasUndoGroup(assistant.tx!), away: away && state === 'done' });
+  await saving;
+  if (editor.isOpen(projectId)) await editor.flushSave();
+  const chatSaved = store.saveChat(projectId, [...r.history, r.userMsg, assistant]).catch(() => undefined);
+  await patchJob(projectId, {
+    state,
+    why: paused ? (ctl.signal.reason === 'switched' ? 'switched' : 'away') : undefined,
+    steps: toolCalls,
+    endedAt: paused ? undefined : Date.now(),
+    summary: shortSummary(assistant),
+  });
+  await chatSaved;
+  return state;
 }

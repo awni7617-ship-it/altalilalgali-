@@ -16,10 +16,24 @@ interface Client {
   projectId: string;
   selection: string[];
   lastActive: number;
+  /** The page is in the background (phone locked, another tab): it can't draw a screenshot. */
+  hidden: boolean;
 }
 
 const rooms = new Map<string, Set<Client>>();
-const pendingShots = new Map<string, { resolve: (v: string) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+const pendingShots = new Map<string, { client: Client; resolve: (v: string) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+
+const AWAY = 'The user has stepped away (the game is not on their screen), so there is no picture. Check your work with get_game_tree instead and carry on.';
+
+/** This page was locked, hidden or closed: a picture it was asked for isn't coming. */
+function dropShots(client: Client) {
+  for (const [id, p] of pendingShots) {
+    if (p.client !== client) continue;
+    clearTimeout(p.timer);
+    pendingShots.delete(id);
+    p.reject(new Error(AWAY));
+  }
+}
 
 function send(c: Client, msg: unknown) {
   if (c.ws.readyState === WebSocket.OPEN) c.ws.send(JSON.stringify(msg));
@@ -66,15 +80,16 @@ export function isOpenInBrowser(projectId: string) {
 /** Ask the most recently active tab for a JPEG of the viewport. Resolves to base64. */
 export function requestScreenshot(projectId: string, opts: { focus?: string[]; angle?: string } = {}): Promise<string> {
   const room = rooms.get(projectId);
-  if (!room?.size) return Promise.reject(new Error('The project is not open in a browser tab, so there is no viewport to capture.'));
-  const target = [...room].sort((a, b) => b.lastActive - a.lastActive)[0];
+  if (!room?.size) return Promise.reject(new Error(AWAY));
+  const target = [...room].filter((c) => !c.hidden).sort((a, b) => b.lastActive - a.lastActive)[0];
+  if (!target) return Promise.reject(new Error(AWAY));
   const reqId = crypto.randomBytes(8).toString('hex');
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingShots.delete(reqId);
-      reject(new Error('Timed out waiting for the browser to capture the viewport.'));
+      reject(new Error('The game’s screen did not answer in time. Check your work with get_game_tree instead and carry on.'));
     }, 15000);
-    pendingShots.set(reqId, { resolve, reject, timer });
+    pendingShots.set(reqId, { client: target, resolve, reject, timer });
     send(target, { t: 'screenshot:req', reqId, ...opts });
   });
 }
@@ -109,7 +124,7 @@ export function attachRealtime(server: Server) {
   });
 
   const onConnect = (ws: WebSocket, project: Project) => {
-    const client: Client = { ws, id: crypto.randomBytes(6).toString('hex'), projectId: project.meta.id, selection: [], lastActive: Date.now() };
+    const client: Client = { ws, id: crypto.randomBytes(6).toString('hex'), projectId: project.meta.id, selection: [], lastActive: Date.now(), hidden: false };
     if (!rooms.has(client.projectId)) rooms.set(client.projectId, new Set());
     rooms.get(client.projectId)!.add(client);
     if (getSettings().lastProjectId !== client.projectId) updateSettings({ lastProjectId: client.projectId });
@@ -154,6 +169,9 @@ export function attachRealtime(server: Server) {
         pendingShots.delete(msg.reqId);
         if (typeof msg.data === 'string' && msg.data) p.resolve(msg.data);
         else p.reject(new Error(String(msg.error || 'Screenshot failed')));
+      } else if (msg.t === 'visibility') {
+        client.hidden = msg.hidden === true;
+        if (client.hidden) dropShots(client);
       } else if (msg.t === 'resync') {
         send(client, { t: 'init', clientId: client.id, meta: project.meta, doc: project.doc, version: project.version });
       }
@@ -162,6 +180,7 @@ export function attachRealtime(server: Server) {
     ws.on('close', () => {
       clearInterval(ping);
       rooms.get(client.projectId)?.delete(client);
+      dropShots(client);
     });
   };
 }

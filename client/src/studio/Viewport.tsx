@@ -150,7 +150,7 @@ export function Viewport() {
       lastThumb = editor.docVersion;
       try {
         const data = __ARTIFACT__ ? scene.capture({ maxWidth: 320, quality: 0.6, gui: false }) : scene.capture({ maxWidth: 480, quality: 0.75 });
-        void api.saveThumb(id, data);
+        void api.saveThumb(id, data).catch(() => undefined);
       } catch {
         /* ignore */
       }

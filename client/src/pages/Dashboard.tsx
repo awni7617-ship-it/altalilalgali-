@@ -15,6 +15,8 @@ import { tagName } from '@shared/avatar';
 import { BotFace } from '../play/BotFace';
 import { AGENTS } from '@shared/agents';
 import { exportPlace } from '@shared/rbxlx';
+import { jobsToShow, type BuildJob } from '@shared/jobs';
+import { dismissJob, pauseWhy, refreshJobs, setContinueOnOpen, useJobs } from '../lib/jobs';
 
 const TEMPLATE_ART: Record<string, string> = {
   baseplate: 'linear-gradient(160deg,#3c6e47 0%,#2b4f34 60%,#1d3524 100%)',
@@ -152,6 +154,9 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
       </AppHeader>
 
       <main className="dash-main">
+        {/* First thing you see when you come back. */}
+        <YourBuilds navigate={navigate} ready={!!claudeReady} />
+
         <section className="hero">
           <div className="hero-team" aria-hidden="true">
             {AGENTS.map((a, i) => (
@@ -328,6 +333,115 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
   );
 }
 
+// ---- your builds: what is building, what paused, what finished while you were away -------------
+
+function YourBuilds({ navigate, ready }: { navigate: (to: string) => void; ready: boolean }) {
+  const jobs = useJobs((s) => s.jobs);
+  const seen = useJobs((s) => s.seen);
+  const list = jobsToShow(jobs, seen);
+  const anyRunning = list.some((j) => j.state === 'running');
+  const [, tick] = useState(0);
+
+  useEffect(() => {
+    void refreshJobs();
+    const back = () => document.visibilityState === 'visible' && void refreshJobs();
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, []);
+  // While something builds: the clock ticks, and (self-hosted) the record is checked for news.
+  useEffect(() => {
+    if (!anyRunning) return;
+    let n = 0;
+    const t = setInterval(() => {
+      tick((x) => x + 1);
+      if (!__ARTIFACT__ && ++n % 4 === 0 && document.visibilityState === 'visible') void refreshJobs();
+    }, 1000);
+    return () => clearInterval(t);
+  }, [anyRunning]);
+
+  if (!list.length) return null;
+  return (
+    <section className="builds">
+      <div className="sec-head">
+        <h2>Your builds</h2>
+        <span className="grow" />
+        <span className="muted small">{__ARTIFACT__ ? 'Claude builds while this page is open, and picks up where it stopped when you’re back.' : 'Builds carry on while you’re away. Lock your phone; it’ll be here.'}</span>
+      </div>
+      <div className="build-list">
+        {list.map((j) => (
+          <BuildRow key={j.projectId} j={j} ready={ready} navigate={navigate} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+const mmss = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+function BuildRow({ j, ready, navigate }: { j: BuildJob; ready: boolean; navigate: (to: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const steps = j.steps ? `${j.steps} step${j.steps === 1 ? '' : 's'}` : '';
+  const open = () => navigate(`/play/${j.projectId}`);
+  const keepBuilding = async () => {
+    setBusy(true);
+    setErr('');
+    if (__ARTIFACT__) {
+      // Claude builds in the page, so the game opens and the build carries on there.
+      setContinueOnOpen(j.projectId);
+      open();
+      return;
+    }
+    try {
+      await api.askAI(j.projectId, { prompt: '', resume: true });
+      await refreshJobs();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  };
+  return (
+    <div className={`build-row ${j.state}`}>
+      <span className="build-icon" aria-hidden="true">
+        {j.state === 'running' ? <span className="spinner small" /> : j.state === 'paused' ? '❚❚' : j.state === 'done' ? '✓' : '!'}
+      </span>
+      <button className="build-text" onClick={open}>
+        <b>{j.name}</b>
+        <span className="build-status">
+          {j.state === 'running'
+            ? `Building · ${[steps, mmss(Date.now() - j.startedAt)].filter(Boolean).join(' · ')}`
+            : j.state === 'paused'
+              ? `Paused ${pauseWhy(j.why)}${steps ? ` ${steps} done.` : ''}`
+              : j.state === 'done'
+                ? `Finished ${timeAgo(j.endedAt ?? j.updatedAt)}${steps ? ` · ${steps}` : ''}${j.endedAt ? ` · took ${mmss(j.endedAt - j.startedAt)}` : ''}`
+                : 'Something went wrong'}
+        </span>
+        <span className="build-prompt">{j.state === 'done' || j.state === 'failed' ? j.summary || `“${j.prompt}”` : `“${j.prompt}”`}</span>
+        {err && <span className="build-err">{err}</span>}
+      </button>
+      <div className="build-actions">
+        {j.state === 'paused' ? (
+          <button className="btn primary" disabled={busy || !ready} onClick={() => void keepBuilding()}>
+            {busy ? 'Starting…' : 'Keep building'}
+          </button>
+        ) : (
+          <button className={`btn ${j.state === 'done' ? 'primary' : ''}`} onClick={open}>
+            {j.state === 'running' ? 'Watch' : j.state === 'done' ? 'Play' : 'Open'}
+          </button>
+        )}
+        {j.state !== 'running' && (
+          <button className="icon-btn" aria-label={j.state === 'paused' ? 'Don’t finish this build' : 'Dismiss'} title={j.state === 'paused' ? 'Don’t finish this build' : 'Dismiss'} onClick={() => void dismissJob(j.projectId)}>
+            <Glyph name="close" size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** "build me a lava obby with 15 stages" -> "Lava Obby With 15 Stages" */
 function nameFromPrompt(text: string): string {
   const words = text
@@ -342,6 +456,8 @@ function nameFromPrompt(text: string): string {
 
 function ProjectCard({ p, onOpen, onStudio, onThumbs, onChanged }: { p: ProjectMeta; onOpen: () => void; onStudio: () => void; onThumbs: () => void; onChanged: () => void }) {
   const [menu, setMenu] = useState(false);
+  const job = useJobs((s) => s.jobs[p.id]);
+  const isNew = useJobs((s) => !!job && job.state === 'done' && (job.endedAt ?? job.updatedAt) > (s.seen[p.id] ?? 0));
   const [thumbOk, setThumbOk] = useState(true);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -362,6 +478,13 @@ function ProjectCard({ p, onOpen, onStudio, onThumbs, onChanged }: { p: ProjectM
         <span className="proj-play" aria-hidden="true">
           <Glyph name="play" size={16} />
         </span>
+        {job?.state === 'running' ? (
+          <span className="proj-badge building">Building…</span>
+        ) : job?.state === 'paused' ? (
+          <span className="proj-badge paused">Paused</span>
+        ) : isNew ? (
+          <span className="proj-badge fresh">New ✓</span>
+        ) : null}
       </div>
       <div className="proj-info">
         <div className="proj-name">{p.name}</div>

@@ -30,6 +30,9 @@ export const CLAUDE = {
   defaultModel: env.CLAUDE_MODEL || 'sonnet',
 };
 
+/** Keep the computer awake while Claude builds (set ZEST_KEEP_AWAKE=0 to let it sleep). */
+export const KEEP_AWAKE = env.ZEST_KEEP_AWAKE !== '0';
+
 /** Secret used to sign session cookies. Generated once and kept in data/. */
 function loadSecret(): string {
   if (env.SESSION_SECRET) return env.SESSION_SECRET;

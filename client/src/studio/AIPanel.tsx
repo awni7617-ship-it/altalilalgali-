@@ -2,13 +2,14 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import type { ChatMessage, ChatPart } from '@shared/types';
 import { pickSkills, SKILL_CATS, enabledSkills, findSkill, type Skill, type SkillPrefs } from '@shared/skills';
 import { normalizeSpeed, SPEEDS, type Speed } from '@shared/livebuild';
-import { api, type ClaudeStatus, type SettingsChange } from '../api';
+import { api, type ChatView, type ClaudeStatus, type QueuedAsk, type SettingsChange } from '../api';
+import { markJobSeen, pauseWhy, refreshJobs, useJobs, watchedFinish } from '../lib/jobs';
 import { askConfirm } from '../components/Dialogs';
 import { Markdown } from '../components/Markdown';
 import { loadSettings, saveSettings, useSettings } from '../lib/settings';
 import { getDraft, go, setDraft, takeStartPrompt } from '../route';
 import { editor, onAIEvent, useEditorUI } from './editor';
-import { clock, describeProgress, isBuilding, markSendFailed, markSending, trackBuildProgress, useBuildProgress, useElapsed } from './progress';
+import { clock, describeProgress, isBuilding, markSendFailed, markSending, restoreProgress, trackBuildProgress, useBuildProgress, useElapsed } from './progress';
 import { getScene } from './Viewport';
 import { Glyph } from './icons';
 
@@ -259,6 +260,8 @@ export function AIPanel() {
   const [customModel, setCustomModel] = useState(false);
   const [undoable, setUndoable] = useState<Set<string>>(new Set());
   const [undoing, setUndoing] = useState<string | null>(null);
+  const [queue, setQueue] = useState<QueuedAsk[]>([]);
+  const job = useJobs((s) => (projectId ? s.jobs[projectId] : undefined));
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -283,24 +286,32 @@ export function AIPanel() {
     trackBuildProgress();
   }, [refreshStatus]);
 
+  /** The chat as the backend has it (on open, and after coming back to the page). */
+  const applyChat = useCallback((c: ChatView) => {
+    setMessages(c.messages);
+    setRunning(c.running);
+    setUndoable(new Set(c.undoable));
+    setQueue(c.queue ?? []);
+    const last = c.messages[c.messages.length - 1];
+    const live = c.running && last?.role === 'assistant' ? last.id : null;
+    setLiveId(live);
+    liveRef.current = live;
+  }, []);
+
   useEffect(() => {
     if (!projectId) return;
     let alive = true;
+    markJobSeen(projectId);
+    void refreshJobs();
     void api.chat(projectId).then((c) => {
       if (!alive) return;
-      setMessages(c.messages);
-      setRunning(c.running);
-      setUndoable(new Set(c.undoable));
-      const last = c.messages[c.messages.length - 1];
-      if (c.running && last?.role === 'assistant') {
-        setLiveId(last.id);
-        liveRef.current = last.id;
-      }
+      applyChat(c);
+      restoreProgress(c);
     });
     return () => {
       alive = false;
     };
-  }, [projectId]);
+  }, [projectId, applyChat]);
 
   // Stream events from the server.
   useEffect(() => {
@@ -370,12 +381,21 @@ export function AIPanel() {
         case 'notice':
           useEditorUI.getState().log('warn', ev.text);
           break;
+        case 'queue':
+          setQueue(ev.items ?? []);
+          break;
+        case 'sync':
+          if (ev.chat) applyChat(ev.chat);
+          void refreshJobs();
+          break;
         case 'done':
           setMessages((ms) => ms.map((m) => (m.id === ev.message.id ? ev.message : m)));
           liveRef.current = null;
           setLiveId(null);
           setRunning(false);
           if (ev.undoable && ev.message.tx) setUndoable((u) => new Set(u).add(ev.message.tx));
+          if (!__ARTIFACT__) void refreshJobs();
+          if (projectId) watchedFinish(projectId);
           break;
         case 'undoable':
           setUndoable((u) => {
@@ -394,7 +414,7 @@ export function AIPanel() {
           break;
       }
     });
-  }, []);
+  }, [applyChat, projectId]);
 
   // Auto-scroll while streaming unless the user scrolled up.
   useEffect(() => {
@@ -404,8 +424,20 @@ export function AIPanel() {
 
   const send = async (text?: string) => {
     const prompt = (text ?? input).trim();
-    if (!prompt || !projectId || running) return;
+    if (!prompt || !projectId) return;
     setError('');
+    if (running) {
+      // Claude is busy: this one goes next (and still runs if you close the page, self-hosted).
+      setInput('');
+      try {
+        await api.askAI(projectId, { prompt, model: settings?.model, effort: settings?.effort || undefined, selection, skills: chosen, queue: true });
+        setChosen([]);
+      } catch (e) {
+        setError((e as Error).message);
+        setInput(prompt);
+      }
+      return;
+    }
     let image: string | undefined;
     if (settings?.sendSnapshot !== false) {
       try {
@@ -588,6 +620,28 @@ export function AIPanel() {
 
       <LimitBar info={limits} />
       {error && <div className="ai-error">{error}</div>}
+      {job?.state === 'paused' && !running && (
+        <div className="ai-paused">
+          <span>
+            ⏸ <b>Build paused</b> {pauseWhy(job.why)}
+          </span>
+          <button className="btn primary" disabled={!ready} onClick={() => projectId && void api.askAI(projectId, { prompt: '', resume: true }).catch((e) => setError((e as Error).message))}>
+            Keep building
+          </button>
+        </div>
+      )}
+      {queue.length > 0 && (
+        <div className="ai-queue">
+          {queue.map((q, i) => (
+            <span key={q.id} className="chip">
+              {i === 0 ? 'Next' : `Then`}: {q.prompt.length > 60 ? `${q.prompt.slice(0, 57)}…` : q.prompt}
+              <button title="Don’t send" onClick={() => projectId && void api.unqueueAI(projectId, q.id)}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="ai-input">
         {chosen.length > 0 && prefs && (
@@ -613,7 +667,7 @@ export function AIPanel() {
         <textarea
           ref={ta}
           value={input}
-          placeholder={ready ? 'Ask Claude to build or change something…' : __ARTIFACT__ ? 'Claude isn’t available in this view' : 'Connect Claude Code to start'}
+          placeholder={ready ? (running ? 'Type your next idea: it goes once this one is done…' : 'Ask Claude to build or change something…') : __ARTIFACT__ ? 'Claude isn’t available in this view' : 'Connect Claude Code to start'}
           rows={2}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -652,7 +706,11 @@ export function AIPanel() {
             📷 {settings?.sendSnapshot !== false ? 'Snapshot' : 'No snapshot'}
           </button>
           <span className="grow" />
-          {running ? (
+          {running && input.trim() ? (
+            <button className="btn primary" onClick={() => void send()} title="Claude is busy: this goes next">
+              Queue ↵
+            </button>
+          ) : running ? (
             <button className="btn danger" onClick={stop}>
               ■ Stop
             </button>

@@ -9,6 +9,7 @@ import { exportModel, importXml } from '@shared/rbxlx';
 import { buildTemplate, TEMPLATES } from '@shared/templates';
 import { ls } from '../lib/ls';
 import { use, type Sample } from './runtime';
+import { readLocalJobs } from './jobs';
 import { kv, store } from './store';
 
 export const LOCAL_MODELS: AppSettings['models'] = [
@@ -97,10 +98,14 @@ export const localApi: ServerApi = {
   },
   saveThumb: (id: string, jpeg: string) => store.saveThumb(id, jpeg),
   chat: async (id: string) => {
-    const messages = await store.loadChat(id);
+    const ai = await import('./ai');
+    // While Claude builds, the conversation as it is right now; otherwise as saved (and a build
+    // that was cut off when the page closed shows as paused, and picks up again).
+    const live = ai.liveChats.get(id);
+    const messages = live ? live() : await ai.checkCutOff(id, await store.loadChat(id));
     const { editor } = await import('../studio/editor');
     const undoable = messages.map((m) => m.tx).filter((tx): tx is string => !!tx && editor.hasUndoGroup(tx));
-    return { messages, running: activeRuns.has(id), undoable };
+    return { messages, running: activeRuns.has(id), undoable, queue: ai.queueOf(id) };
   },
   undoAI: async (_id: string, tx: string) => {
     const { editor, emitAIEvent } = await import('../studio/editor');
@@ -115,14 +120,20 @@ export const localApi: ServerApi = {
     const { emitAIEvent } = await import('../studio/editor');
     emitAIEvent({ kind: 'cleared' });
   },
-  askAI: async (id: string, body: AskBody) => {
-    if (activeRuns.has(id)) throw new Error('Claude is still working on the last message.');
-    const { startRun } = await import('./ai');
-    return startRun(id, body);
+  askAI: async (id: string, body: AskBody): Promise<{ runId?: string; queued?: number }> => {
+    const ai = await import('./ai');
+    if (!body.resume) return ai.ask(id, body);
+    // Fine too when it already picked up again by itself.
+    if (activeRuns.has(id) || (await ai.maybeResume(id, true)) || activeRuns.has(id)) return {};
+    return ai.startRun(id, body);
   },
   stopAI: async (id: string) => {
     activeRuns.get(id)?.();
   },
+  unqueueAI: async (id: string, item: string) => {
+    (await import('./ai')).unqueue(id, item);
+  },
+  jobs: () => readLocalJobs(),
   publish: unsupported('Publishing straight to Roblox'),
   askClaude: async (body) => {
     const { askOnce } = await import('./ai');

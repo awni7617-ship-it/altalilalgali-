@@ -8,6 +8,7 @@ import { applyPatch, cloneInst, emptyDoc, Tx } from '@shared/doc';
 import type { Change, Doc, Inst, Patch, ProjectMeta } from '@shared/types';
 import { ls } from '../lib/ls';
 import { store } from '../local/store';
+import { api } from '../api';
 
 type Listener = (ids: Set<string> | 'all', source: 'local' | 'remote' | 'init') => void;
 
@@ -46,6 +47,17 @@ class Editor {
   private retry = 0;
   private closed = false;
   private screenshotHandler?: (opts: { focus?: string[]; angle?: string }) => Promise<string>;
+  /** Times the game arrived on this connect (more than one: we reconnected and may have missed news). */
+  private inits = 0;
+  private resyncTimer?: ReturnType<typeof setTimeout>;
+  private meta: ProjectMeta | null = null;
+  /** The game whose doc is loaded. */
+  private loadedId = '';
+  // Artifact: Claude builds in this page, so a game stays open while it builds, even after you
+  // leave its view for the home screen ("held"), and closes once the build ends.
+  private holds = 0;
+  private held = false;
+  private holdStop?: () => void;
 
   // ---- subscriptions -----------------------------------------------------------------
   on(fn: Listener) {
@@ -166,24 +178,78 @@ class Editor {
   private openTimer?: ReturnType<typeof setTimeout>;
 
   connect(projectId: string) {
+    if (__ARTIFACT__ && this.held) {
+      this.held = false;
+      if (projectId === this.projectId) {
+        // Back to the game Claude is still building: carry on with it as it is now.
+        this.closed = false;
+        clearTimeout(this.openTimer);
+        this.openTimer = setTimeout(() => this.onMessage({ t: 'init', clientId: 'me', doc: this.doc, meta: this.meta }), 0);
+        return;
+      }
+      // Another game: the build in the background pauses (it picks up when you go back to it).
+      this.holdStop?.();
+      this.close();
+    }
     // Switching between Play and Studio reopens the same game: keep its undo history.
     if (projectId !== this.projectId) {
       this.undoStack = [];
       this.redoStack = [];
+      // Views wait for this: the last game's name and id must not stand in for the new one.
+      useEditorUI.setState({ meta: null });
     }
     this.closed = false;
     this.projectId = projectId;
     this.doc = emptyDoc();
     this.dirty = false;
     this.outbox = [];
+    this.inits = 0;
+    this.loadedId = '';
     // Deferred so a mount/unmount/mount (React StrictMode) opens just one socket.
     clearTimeout(this.openTimer);
     this.openTimer = setTimeout(() => (__ARTIFACT__ ? void this.openLocal() : this.open()), 0);
   }
 
   disconnect() {
+    if (__ARTIFACT__ && this.holds > 0 && this.projectId && !this.closed) {
+      // Claude is building in this game: keep it open (and saving) until the build ends.
+      this.held = true;
+      clearTimeout(this.openTimer);
+      return;
+    }
+    this.close();
+  }
+
+  /** Keep this game open while `work` runs, even after its view closes. `stop` pauses the work. */
+  hold(work: Promise<unknown>, stop: () => void) {
+    this.holds++;
+    this.holdStop = stop;
+    void work.finally(() => {
+      this.holds = Math.max(0, this.holds - 1);
+      if (this.holds) return;
+      this.holdStop = undefined;
+      if (this.held) {
+        this.held = false;
+        this.close();
+      }
+    });
+  }
+
+  /** Whether this game is loaded and open (in a view, or held while Claude builds). */
+  isOpen(projectId: string) {
+    return this.projectId === projectId && this.loadedId === projectId && !this.closed;
+  }
+
+  /** Whether the game is open only because Claude is building in it. */
+  get isHeld() {
+    return this.held;
+  }
+
+  private close() {
     this.closed = true;
+    this.loadedId = '';
     clearTimeout(this.openTimer);
+    clearTimeout(this.resyncTimer);
     if (__ARTIFACT__ && this.dirty && this.projectId) {
       // Queue one last save of exactly this doc. Saves for a game run in order and the next
       // open waits for them, so switching views never reloads an older copy.
@@ -201,6 +267,7 @@ class Editor {
   private saveTimer?: ReturnType<typeof setTimeout>;
   private savingNow?: Promise<void>;
   private dirty = false;
+  private dirtySince = 0;
 
   private async openLocal() {
     const ui = useEditorUI.getState();
@@ -218,17 +285,21 @@ class Editor {
     }
   }
 
+  /** Save once the edits pause, but no later than a few seconds: a live build never pauses. */
   private scheduleSave(delay = 800) {
+    if (!this.dirty) this.dirtySince = Date.now();
     this.dirty = true;
     useEditorUI.getState().setSaving(true);
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => void this.flushSave(), delay);
+    const wait = delay > 800 ? delay : Math.min(delay, Math.max(0, this.dirtySince + 2500 - Date.now()));
+    this.saveTimer = setTimeout(() => void this.flushSave(), wait);
   }
 
   /** Save now if anything changed (artifact build). */
   flushSave(): Promise<void> {
     clearTimeout(this.saveTimer);
-    if (this.savingNow) return this.savingNow;
+    // Edits made since that save started go in one more, right after it.
+    if (this.savingNow) return this.savingNow.then(() => (this.dirty && useEditorUI.getState().status !== 'offline' ? this.flushSave() : undefined));
     if (!this.dirty || !this.projectId) return Promise.resolve();
     this.dirty = false;
     const id = this.projectId;
@@ -241,6 +312,7 @@ class Editor {
       })
       .catch((e) => {
         this.dirty = true;
+        this.dirtySince = Date.now();
         const code = (e as { code?: string })?.code;
         const why = code === 'quota_exceeded' ? 'your saved games are full; delete some old games' : (e as Error)?.message || code || 'unknown error';
         ui.log('error', `Couldn’t save (${why}). Retrying…`);
@@ -268,6 +340,51 @@ class Editor {
     aiPatchListeners.forEach((l) => l(patch));
   }
 
+  /**
+   * Coming back to the page (phone unlocked, tab shown again): the build kept going on the server,
+   * so ask for the game as it is now. A socket that died while the phone slept says nothing, so if
+   * no answer comes, start a new one.
+   */
+  catchUp() {
+    if (__ARTIFACT__ || this.closed || !this.projectId) return;
+    const ws = this.ws;
+    if (!ws || ws.readyState === WebSocket.CLOSED) {
+      // Waiting to reconnect (the socket dropped while away): don't wait for the back-off.
+      clearTimeout(this.openTimer);
+      this.retry = 0;
+      this.open();
+      return;
+    }
+    if (ws.readyState !== WebSocket.OPEN) return; // connecting already
+    this.sendVisibility();
+    ws.send(JSON.stringify({ t: 'resync' }));
+    clearTimeout(this.resyncTimer);
+    this.resyncTimer = setTimeout(() => {
+      if (this.ws !== ws || this.closed) return;
+      ws.onclose = null;
+      ws.close();
+      this.ws = undefined;
+      this.retry = 0;
+      this.open();
+    }, 4000);
+  }
+
+  /** Tell the server whether the game is on screen (it only asks visible tabs for screenshots). */
+  sendVisibility() {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: 'visibility', hidden: document.visibilityState === 'hidden' }));
+  }
+
+  /** After a reconnect: the chat may have moved on (a build finished while you were away). */
+  private syncChat() {
+    const id = this.projectId;
+    api.chat(id).then(
+      (chat) => {
+        if (this.projectId === id && !this.closed) aiListeners.forEach((l) => l({ kind: 'sync', chat }));
+      },
+      () => undefined,
+    );
+  }
+
   private open() {
     const ui = useEditorUI.getState();
     ui.setStatus('connecting');
@@ -289,7 +406,10 @@ class Editor {
     switch (msg.t) {
       case 'init': {
         this.retry = 0;
+        clearTimeout(this.resyncTimer);
         this.clientId = msg.clientId;
+        this.meta = (msg.meta as ProjectMeta) ?? this.meta;
+        this.loadedId = this.projectId;
         const pending = this.outbox.splice(0);
         this.doc = msg.doc as Doc;
         // Re-apply edits made while offline.
@@ -300,6 +420,11 @@ class Editor {
         ui.setMeta(msg.meta as ProjectMeta);
         ui.setStatus('online');
         this.emit('all', 'init');
+        if (!__ARTIFACT__) {
+          this.sendVisibility();
+          if (this.inits > 0) this.syncChat();
+        }
+        this.inits++;
         break;
       }
       case 'patch': {
@@ -325,6 +450,7 @@ class Editor {
         if (!this.unacked.size) ui.setSaving(false);
         break;
       case 'meta':
+        this.meta = msg.meta;
         ui.setMeta(msg.meta);
         break;
       case 'ai':
@@ -540,4 +666,19 @@ if (__ARTIFACT__) {
   const flush = () => void editor.flushSave();
   window.addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
+} else {
+  // Away and back: builds run on the server, so catch up on what happened meanwhile.
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      editor.sendVisibility();
+      return;
+    }
+    if (hiddenAt && Date.now() - hiddenAt > 4000) editor.catchUp();
+    else editor.sendVisibility();
+    hiddenAt = 0;
+  });
+  window.addEventListener('pageshow', (e) => e.persisted && editor.catchUp());
+  window.addEventListener('online', () => editor.catchUp());
 }

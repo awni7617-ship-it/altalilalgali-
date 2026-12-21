@@ -167,7 +167,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     {
       title: 'Look at the game',
       description:
-        'Take a screenshot of the 3D viewport (and on-screen UI) so you can check how your build looks. Optionally frame specific instances or pick a camera angle. Requires the project to be open in the browser.',
+        'Take a screenshot of the 3D viewport (and on-screen UI) so you can check how your build looks. Optionally frame specific instances or pick a camera angle. Needs the game on the user\'s screen: if they stepped away it fails, so check with get_game_tree and carry on.',
       inputSchema: {
         focus: z.array(z.string()).optional().describe('Frame these instances'),
         angle: z.enum(['current', 'front', 'back', 'left', 'right', 'top', 'iso']).optional(),
@@ -176,7 +176,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     async (args) => {
       try {
         const p = project();
-        if (!isOpenInBrowser(p.meta.id)) return fail('The game is not open in a browser tab, so I cannot see the viewport. Ask the user to open it in Zest Studio.');
+        if (!isOpenInBrowser(p.meta.id)) return fail('The game is not on the user’s screen, so there is no picture. If you are in the middle of a build, check your work with get_game_tree and carry on; otherwise ask the user to open it in Zest Studio.');
         const focus = args.focus?.map((r) => resolveRef(p.doc, r)?.id).filter((x): x is string => !!x);
         const data = await requestScreenshot(p.meta.id, { focus, angle: args.angle });
         return { content: [{ type: 'image' as const, data, mimeType: 'image/jpeg' }] };

@@ -6,9 +6,11 @@ import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { agentDef, describeTool, type AgentId } from '@shared/agents';
 import { isScript } from '@shared/classes';
+import { lastReply } from '@shared/jobs';
+import type { ChatMessage, ChatPart } from '@shared/types';
 import { editor, onAIEvent, onAIPatch } from './editor';
 
-export type BuildPhase = 'idle' | 'starting' | 'thinking' | 'writing' | 'building' | 'done' | 'failed' | 'stopped';
+export type BuildPhase = 'idle' | 'starting' | 'thinking' | 'writing' | 'building' | 'done' | 'failed' | 'stopped' | 'paused';
 
 export interface BuildProgress {
   phase: BuildPhase;
@@ -29,6 +31,8 @@ export interface BuildProgress {
   /** The first message in this view: claude.ai may ask to allow Claude first. */
   firstCall: boolean;
   speed: string;
+  /** It finished while you were away (the page was asleep or closed). */
+  away: boolean;
 }
 
 const IDLE: BuildProgress = {
@@ -45,6 +49,7 @@ const IDLE: BuildProgress = {
   label: '',
   firstCall: false,
   speed: '',
+  away: false,
 };
 
 export const useBuildProgress = create<BuildProgress>(() => IDLE);
@@ -52,6 +57,14 @@ const set = useBuildProgress.setState;
 const get = useBuildProgress.getState;
 
 const active = (p: BuildPhase) => p === 'starting' || p === 'thinking' || p === 'writing' || p === 'building';
+
+// A build that ends while the page is in the background (phone locked, another tab), or whose end
+// arrives the moment the page wakes up again, "finished while you were away".
+let backAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') backAt = Date.now();
+});
+export const finishedAway = () => document.visibilityState === 'hidden' || Date.now() - backAt < 4000;
 
 let wired = false;
 /** Start following Claude's events (once; safe to call from every view). */
@@ -98,10 +111,13 @@ export function trackBuildProgress() {
           .map((p: { text: string }) => p.text)
           .join('\n');
         const err = ev.message?.stats?.error;
-        const phase: BuildPhase = /_\(stopped\)_/.test(text) || err === 'cancelled' ? 'stopped' : err ? 'failed' : 'done';
-        set({ phase, endedAt: now, lastAt: now, firstAt: s.firstAt || now });
+        const phase: BuildPhase = ev.message?.stats?.paused ? 'paused' : /_\(stopped\)_/.test(text) || err === 'cancelled' ? 'stopped' : err ? 'failed' : 'done';
+        set({ phase, endedAt: now, lastAt: now, firstAt: s.firstAt || now, away: !!ev.away || (phase === 'done' && finishedAway()) });
         break;
       }
+      case 'sync':
+        if (ev.chat) restoreProgress(ev.chat, true);
+        break;
       case 'cleared':
         set(IDLE);
         break;
@@ -119,6 +135,31 @@ export function trackBuildProgress() {
     }
     set({ made: s.made + made, scripts: s.scripts + scripts, lastAt: Date.now() });
   });
+}
+
+/**
+ * The chat as the backend has it (a game was opened, or the page came back after a while): a
+ * build that is still going shows its progress, one that finished meanwhile shows as done.
+ */
+export function restoreProgress(chat: { messages: ChatMessage[]; running: boolean }, away = false) {
+  const s = get();
+  const last = lastReply(chat.messages);
+  const tools = (last?.parts ?? []).filter((p): p is ChatPart & { type: 'tool' } => p.type === 'tool');
+  const steps = tools.filter((t) => t.result !== undefined).length;
+  const now = Date.now();
+  if (chat.running && last) {
+    if (active(s.phase) && s.startedAt) {
+      set({ steps: Math.max(s.steps, steps), lastAt: now });
+      return;
+    }
+    const t = tools[tools.length - 1];
+    const intent = t ? describeTool(t.name, t.input, editor.doc) : null;
+    set({ ...IDLE, phase: t ? 'building' : 'thinking', startedAt: last.ts, firstAt: t ? last.ts : 0, lastAt: now, steps, agent: intent?.agent ?? 'lead', label: intent?.text ?? '' });
+  } else if (active(s.phase)) {
+    const err = last?.stats?.error;
+    const end = last?.stats?.durationMs ? last.ts + last.stats.durationMs : now;
+    set({ phase: last?.stats?.paused ? 'paused' : err ? 'failed' : 'done', endedAt: Math.min(now, end), lastAt: now, steps: Math.max(s.steps, steps), away });
+  }
 }
 
 /** You pressed Send: show it at once, before the backend has answered. */
@@ -194,7 +235,9 @@ export function describeProgress(p: BuildProgress, now = Date.now()): ProgressVi
       return { phase, title: `${who}: ${p.label || 'Building'}`, detail, slow: quiet >= 90, elapsed, agent: p.agent };
     }
     case 'done':
-      return { phase, title: `Done in ${clock(elapsed)}`, detail: counts, slow: false, elapsed, agent: 'lead' };
+      return { phase, title: p.away ? 'Finished while you were away' : `Done in ${clock(elapsed)}`, detail: counts, slow: false, elapsed, agent: 'lead' };
+    case 'paused':
+      return { phase, title: 'Paused', detail: `${counts ? `${counts} kept · ` : ''}picks up where it stopped`, slow: false, elapsed, agent: 'lead' };
     case 'stopped':
       return { phase, title: 'Stopped', detail: counts ? `${counts} kept` : '', slow: false, elapsed, agent: 'lead' };
     case 'failed':

@@ -1251,3 +1251,23 @@ html.play-lock body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* A build that paused while you were away. */
+.toast.paused {
+  border-color: rgba(245, 185, 66, 0.6);
+}
+.toast.paused .toast-check {
+  background: #f5b942;
+  color: #3a2800;
+  font-size: 10px;
+  letter-spacing: -1px;
+}
+.bb-again {
+  flex: none;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-weight: 600;
+  font-size: 12.5px;
+}

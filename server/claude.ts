@@ -2,7 +2,7 @@
 // (your Claude Pro/Max subscription — no API key). Each chat turn spawns `claude -p` with
 // this app's MCP tools and streams the result to the browser.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn as spawnPlain } from 'node:child_process';
 import crypto from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -11,14 +11,15 @@ import path from 'node:path';
 import { spawn } from 'cross-spawn';
 import { newId } from '../shared/doc';
 import type { ChatMessage, ChatPart } from '../shared/types';
-import { CLAUDE, DATA_DIR, INTERNAL_MCP_TOKEN, PORT, ROOT_DIR } from './config';
+import { CLAUDE, DATA_DIR, INTERNAL_MCP_TOKEN, KEEP_AWAKE, PORT, ROOT_DIR } from './config';
 import { attachedSkillsText, normalizeSkillPrefs, pickSkills, skillCatalog } from '../shared/skills';
 import { PLAY_REPLY_STYLE } from '../shared/agents';
 import { treeText } from '../shared/aitools';
 import { normalizeSpeed } from '../shared/livebuild';
+import { continuation, doneSteps, JOBS_KEY, normalizeJobs, originalPrompt, shortSummary, type BuildJob, type Jobs } from '../shared/jobs';
 import { SYSTEM_PROMPT } from './prompt';
 import { broadcast } from './realtime';
-import { getAIHistory, getChat, getProject, getSettings, saveChat } from './storage';
+import { getAIHistory, getChat, getProject, getSettings, kvGet, kvPut, saveChat } from './storage';
 
 export const MODELS = [
   { id: 'opus', label: 'Claude Opus', hint: 'Smartest. Best for big builds & tricky scripts. Uses limits fastest.' },
@@ -140,6 +141,111 @@ export interface RunOptions {
   context?: string;
   /** Play mode asks for short replies and next-step ideas. */
   mode?: 'play' | 'studio';
+  /** Finish the build that was cut off: the message is made from it. */
+  resume?: boolean;
+  /** Claude is busy with this game: run it next instead of refusing. */
+  queue?: boolean;
+}
+
+// ---- builds that carry on while you're away --------------------------------------------------
+// Runs live here, not in the browser: close the page or lock your phone and Claude keeps going.
+// Each game's latest build is written down (kv "jobs") so the home screen can show it when you
+// come back, and one that was cut off by a restart can be continued.
+
+export function readJobs(): Jobs {
+  return normalizeJobs(kvGet(JOBS_KEY));
+}
+
+function writeJob(projectId: string, change: Partial<BuildJob>) {
+  const jobs = readJobs();
+  const prev = jobs[projectId];
+  jobs[projectId] = { ...(prev ?? { projectId, name: 'Game', prompt: '', state: 'running', startedAt: Date.now(), steps: 0 }), ...change, projectId, updatedAt: Date.now() } as BuildJob;
+  kvPut(JOBS_KEY, jobs);
+}
+
+export function forgetJob(projectId: string) {
+  const jobs = readJobs();
+  if (!jobs[projectId]) return;
+  delete jobs[projectId];
+  kvPut(JOBS_KEY, jobs);
+}
+
+/** At startup: builds that were running when the app stopped can't carry on by themselves. */
+export function recoverJobs() {
+  const jobs = readJobs();
+  let changed = false;
+  for (const j of Object.values(jobs)) {
+    if (j.state !== 'running') continue;
+    j.state = 'paused';
+    j.why = 'restart';
+    j.updatedAt = Date.now();
+    changed = true;
+  }
+  if (changed) kvPut(JOBS_KEY, jobs);
+}
+
+/** Keep this computer from going to sleep while Claude builds (the helper ends with the run). */
+function keepAwake(pid: number | undefined) {
+  if (!KEEP_AWAKE || !pid) return;
+  try {
+    let helper: ChildProcess;
+    if (process.platform === 'darwin') helper = spawnPlain('caffeinate', ['-i', '-w', String(pid)], { stdio: 'ignore' });
+    else if (process.platform === 'win32') {
+      const ps =
+        `$t=Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);' -Name Awake -Namespace Zest -PassThru;` +
+        `[void]$t::SetThreadExecutionState([uint32]2147483649); Wait-Process -Id ${pid} -ErrorAction SilentlyContinue`;
+      helper = spawnPlain('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'ignore', windowsHide: true });
+    } else helper = spawnPlain('systemd-inhibit', ['--what=idle:sleep', '--who=Zest Studio', '--why=Claude is building your game', 'tail', `--pid=${pid}`, '-f', '/dev/null'], { stdio: 'ignore' });
+    helper.on('error', () => undefined);
+    helper.unref();
+  } catch {
+    /* staying awake is a nicety */
+  }
+}
+
+interface Queued {
+  id: string;
+  at: number;
+  opts: RunOptions;
+}
+const queues = new Map<string, Queued[]>();
+
+export const queueOf = (projectId: string) => (queues.get(projectId) ?? []).map((q) => ({ id: q.id, prompt: q.opts.prompt, at: q.at }));
+const emitQueue = (projectId: string) => broadcast(projectId, { t: 'ai', ev: { kind: 'queue', items: queueOf(projectId) } });
+
+/** Ask Claude: now, or after the build that is running (when asked to queue). */
+export async function ask(opts: RunOptions): Promise<{ runId?: string; queued?: number }> {
+  // Also behind messages already waiting (between two builds nothing runs for a moment).
+  if (runs.has(opts.projectId) ? opts.queue : !opts.resume && queues.get(opts.projectId)?.length) {
+    const q = queues.get(opts.projectId) ?? [];
+    if (q.length >= 5) throw new Error('Five messages are already waiting. Let the team catch up first.');
+    q.push({ id: newId(), at: Date.now(), opts: { ...opts, queue: false } });
+    queues.set(opts.projectId, q);
+    emitQueue(opts.projectId);
+    return { queued: q.length };
+  }
+  return startRun(opts);
+}
+
+export function unqueue(projectId: string, id: string): boolean {
+  const q = queues.get(projectId);
+  const i = q?.findIndex((x) => x.id === id) ?? -1;
+  if (!q || i < 0) return false;
+  q.splice(i, 1);
+  emitQueue(projectId);
+  return true;
+}
+
+function runNext(projectId: string) {
+  if (runs.has(projectId)) return; // the end of that build comes back here
+  const next = queues.get(projectId)?.shift();
+  if (!next) return;
+  emitQueue(projectId);
+  startRun(next.opts).catch((e) => {
+    broadcast(projectId, { t: 'ai', ev: { kind: 'notice', text: `Couldn’t start the next message: ${(e as Error).message}` } });
+    queues.delete(projectId);
+    emitQueue(projectId);
+  });
 }
 
 export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
@@ -150,6 +256,18 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   if (!status.installed || !resolvedBin) throw new Error(status.message || 'Claude Code is not installed.');
 
   const chat = getChat(opts.projectId);
+  const job = readJobs()[opts.projectId];
+  let resumes = 0;
+  if (opts.resume) {
+    // Finish the build that was cut off: the same request, with what was already done.
+    const lastUser = [...chat.messages].reverse().find((m) => m.role === 'user');
+    const original = job?.prompt || originalPrompt(lastUser?.text ?? '');
+    if (!original) throw new Error('There’s no build to continue.');
+    const tail = chat.messages[chat.messages.length - 1];
+    const c = continuation(original, doneSteps(tail?.role === 'assistant' ? tail : undefined, project.doc));
+    opts = { ...opts, prompt: c.prompt, context: [c.context, opts.context].filter(Boolean).join('\n\n'), mode: opts.mode ?? job?.mode };
+    resumes = (job?.resumes ?? 0) + 1;
+  }
   const settings = getSettings();
   const model = (opts.model || settings.model || CLAUDE.defaultModel).trim();
   const speed = normalizeSpeed(settings.speed);
@@ -178,6 +296,21 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   chat.model = model;
   saveChat(opts.projectId);
   broadcast(opts.projectId, { t: 'ai', ev: { kind: 'start', runId, user: userMsg, assistant } });
+  const startedAt = Date.now();
+  let steps = 0;
+  writeJob(opts.projectId, {
+    name: project.meta.name,
+    prompt: originalPrompt(opts.prompt).slice(0, 2000),
+    state: 'running',
+    startedAt,
+    endedAt: undefined,
+    steps: 0,
+    summary: undefined,
+    why: undefined,
+    resumes,
+    mode: opts.mode,
+    model,
+  });
 
   const mcpUrl = `http://127.0.0.1:${PORT}/mcp/${INTERNAL_MCP_TOKEN}?project=${encodeURIComponent(opts.projectId)}&run=${runId}`;
   const workspace = path.join(DATA_DIR, 'claude-workspace');
@@ -207,11 +340,13 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
     assistant.parts!.push({ type: 'text', text: friendlyError(`Could not start Claude Code: ${msg}`) });
     assistant.stats = { error: msg };
     saveChat(opts.projectId);
+    writeJob(opts.projectId, { state: 'failed', endedAt: Date.now(), summary: shortSummary(assistant) });
     broadcast(opts.projectId, { t: 'ai', ev: { runId, kind: 'done', message: assistant } });
     return { runId };
   }
   const run: Run = { id: runId, projectId: opts.projectId, child, message: assistant, stopped: false };
   runs.set(opts.projectId, run);
+  keepAwake(child.pid);
 
   // Build the user turn (text + optional viewport image + selection context).
   let promptText = opts.prompt;
@@ -244,6 +379,7 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
     if (Date.now() - lastSave > 1500) {
       lastSave = Date.now();
       saveChat(opts.projectId);
+      writeJob(opts.projectId, { steps });
     }
   };
 
@@ -306,6 +442,7 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
             part.result = result;
             part.ok = !block.is_error;
           }
+          steps++;
           emit({ kind: 'tool_result', id: block.tool_use_id, ok: !block.is_error, result: result.slice(0, 1500) });
         }
         saveSoon();
@@ -357,8 +494,17 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
       assistant.stats = { ...(assistant.stats ?? {}), error: msg.slice(0, 500) };
     }
     saveChat(opts.projectId);
-    countRun(!assistant.stats?.error && !run.stopped);
+    const failed = !!assistant.stats?.error && !run.stopped;
+    countRun(!failed && !run.stopped);
+    writeJob(opts.projectId, { state: run.stopped ? 'stopped' : failed ? 'failed' : 'done', steps, endedAt: Date.now(), summary: shortSummary(assistant) });
     emit({ kind: 'done', message: assistant, undoable: !!getAIHistory(opts.projectId)[runId] });
+    // Next in line (a stop or a failure clears the line: the next ones would likely go wrong too).
+    if (run.stopped || failed) {
+      if (queues.get(opts.projectId)?.length) {
+        queues.delete(opts.projectId);
+        emitQueue(opts.projectId);
+      }
+    } else if (queues.get(opts.projectId)?.length) setTimeout(() => runNext(opts.projectId), 800);
   };
   child.on('error', (e) => finish(null, e));
   child.on('close', (code) => finish(code));

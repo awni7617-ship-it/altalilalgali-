@@ -16,7 +16,8 @@ import { clock, describeProgress, isBuilding, trackBuildProgress, useBuildProgre
 import { getDraft, setDraft, takeStartPrompt } from '../route';
 import { saveSettings, useSettings } from '../lib/settings';
 import { normalizeSpeed, SPEEDS } from '@shared/livebuild';
-import { claudeReady, closeChat, newChat, openChat, send, stop, textOf, undo, usePlayChat } from './chat';
+import { claudeReady, closeChat, newChat, openChat, resumeBuild, send, stop, textOf, undo, unqueue, usePlayChat } from './chat';
+import { pauseWhy, takeContinueOnOpen, useJobs } from '../lib/jobs';
 import { BotFace } from './BotFace';
 import { useTeam } from './team';
 import { headline, resetText, usageRows, useUsage, watchUsage } from './usage';
@@ -489,6 +490,11 @@ function BuildBar({ onOpen, prompt }: { onOpen: () => void; prompt?: string }) {
         </span>
         <span className="bb-time">{clock(v.elapsed)}</span>
       </button>
+      {__ARTIFACT__ && v.slow && (
+        <button className="bb-again" onClick={() => void pickUpAgain()} title="Stop waiting and pick up from where it is">
+          Pick up again
+        </button>
+      )}
       <button className="bb-stop" onClick={stop} aria-label="Stop">
         <Glyph name="stop" size={14} />
       </button>
@@ -499,25 +505,53 @@ function BuildBar({ onOpen, prompt }: { onOpen: () => void; prompt?: string }) {
   );
 }
 
+/** The page slept and Claude's answer stopped coming: start a fresh pass from where the game is. */
+async function pickUpAgain() {
+  const id = usePlayChat.getState().projectId;
+  if (id) (await import('../local/ai')).restartBuild(id);
+}
+
+/** A build that paused (the page slept, or Zest restarted on your computer). */
+function PausedToast() {
+  const projectId = usePlayChat((s) => s.projectId);
+  const running = usePlayChat((s) => s.running);
+  const job = useJobs((s) => (projectId ? s.jobs[projectId] : undefined));
+  if (!job || job.state !== 'paused' || running) return null;
+  return (
+    <div className="toast paused" role="status">
+      <span className="toast-check">❚❚</span>
+      <span className="toast-text">
+        <b>Build paused</b> {pauseWhy(job.why)}
+        {job.steps ? ` ${job.steps} step${job.steps === 1 ? '' : 's'} done so far.` : ''}
+      </span>
+      <button className="toast-btn" onClick={() => void resumeBuild()}>
+        Keep building
+      </button>
+    </div>
+  );
+}
+
 function DoneToast({ onChat }: { onChat: () => void }) {
   const last = usePlayChat((s) => s.lastDone);
   const undoable = usePlayChat((s) => s.undoable);
+  const running = usePlayChat((s) => s.running);
   const progress = useBuildProgress();
   const [shown, setShown] = useState<string | null>(null);
   useEffect(() => {
     if (!last || !last.edits) return;
     setShown(last.id);
-    const t = setTimeout(() => setShown(null), 9000);
+    const t = setTimeout(() => setShown(null), last.away ? 15000 : 9000);
     return () => clearTimeout(t);
   }, [last]);
-  if (!last || shown !== last.id) return null;
+  // Once the next build starts, the last one is old news.
+  if (!last || running || shown !== last.id) return null;
   const can = !!last.tx && undoable.has(last.tx);
   const took = progress.phase === 'done' && progress.startedAt ? Math.round((progress.endedAt - progress.startedAt) / 1000) : 0;
   return (
     <div className="toast done" role="status">
       <span className="toast-check">✓</span>
       <span className="toast-text">
-        <b>Done{took ? ` in ${clock(took)}` : '!'}</b> {last.edits} change{last.edits === 1 ? '' : 's'}
+        <b>{last.away ? 'Finished while you were away' : `Done${took ? ` in ${clock(took)}` : '!'}`}</b> {last.edits} change{last.edits === 1 ? '' : 's'}
       </span>
       <button className="toast-btn" onClick={onChat}>
         Chat
@@ -621,13 +655,13 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   const limited = usePlayChat((s) => s.limited);
   const claude = usePlayChat((s) => s.status);
   const messages = usePlayChat((s) => s.messages);
+  const queue = usePlayChat((s) => s.queue);
   const settings = useSettings((s) => s.settings);
   const [sheet, setSheet] = useState(false);
   const [menu, setMenu] = useState(false);
   const [roblox, setRoblox] = useState(false);
   const [emotes, setEmotes] = useState(false);
   const [typing, setTyping] = useState(false);
-  const [queued, setQueued] = useState<string | null>(null);
   const [hint, setHint] = useState(true);
   const [errShown, setErrShown] = useState('');
   const phone = useMemo(isPhone, []);
@@ -687,10 +721,6 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   }, []);
 
   const doSend = (text: string) => {
-    if (usePlayChat.getState().running) {
-      setQueued(text);
-      return;
-    }
     const w = world.current;
     const sel = usePlaySel.getState().id;
     void send(text, { capture: () => w?.capture({ maxWidth: 1024, quality: 0.8 }), where: w?.where(), selection: sel ? [sel] : [] }).then((ok) => {
@@ -699,21 +729,16 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
     setHint(false);
   };
 
-  // Send what you typed while the team was busy, once they're done.
-  useEffect(() => {
-    if (!running && queued) {
-      const q = queued;
-      setQueued(null);
-      setTimeout(() => doSend(q), 600);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, queued]);
-
   // A prompt from the home screen: send it once the game and Claude are ready.
   const autoSent = useRef(false);
   useEffect(() => {
     if (autoSent.current || !meta || !claude || !settings) return;
     autoSent.current = true;
+    // "Keep building" on the home screen.
+    if (takeContinueOnOpen(projectId) && ready) {
+      setTimeout(() => void resumeBuild(), 400);
+      return;
+    }
     const q = takeStartPrompt();
     if (!q) return;
     if (!ready) {
@@ -822,16 +847,17 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
             )}
           </div>
         )}
-        {queued && (
-          <div className="queued glass">
+        <PausedToast />
+        {queue.map((q, i) => (
+          <div key={q.id} className="queued glass">
             <span>
-              Next: <b>{queued}</b>
+              {i === 0 ? 'Next' : 'Then'}: <b>{q.prompt}</b>
             </span>
-            <button onClick={() => setQueued(null)} aria-label="Cancel">
+            <button onClick={() => unqueue(q.id)} aria-label="Don’t send">
               <Glyph name="close" size={12} />
             </button>
           </div>
-        )}
+        ))}
         {!typing && !running && ideas.length > 0 && (
           <div className="ideas" role="list">
             {ideas.map((i) => (

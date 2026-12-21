@@ -170,7 +170,7 @@ export class PlayWorld {
     this.lastThumb = editor.docVersion;
     try {
       const data = __ARTIFACT__ ? this.capture({ maxWidth: 320, quality: 0.6, gui: false }) : this.capture({ maxWidth: 480, quality: 0.75 });
-      void api.saveThumb(id, data);
+      void api.saveThumb(id, data).catch(() => undefined);
     } catch {
       /* ignore */
     }
