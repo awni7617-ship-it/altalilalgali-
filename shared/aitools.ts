@@ -18,6 +18,10 @@ export interface ToolHost {
   commit(tx: Tx, label: string): Patch | null;
   /** Ids the user has selected in the editor. */
   selection(): string[];
+  /** Most things one game may hold (a shared server sets this). */
+  maxInstances?: number;
+  /** Which of these lines match. A shared server gives slow patterns a time limit. */
+  grep?(re: RegExp, lines: string[]): boolean[];
 }
 
 // Claude's arguments are not validated before they reach us: coerce what we use.
@@ -229,14 +233,25 @@ export const TOOL_IMPLS: Record<string, (host: ToolHost, args: Args) => string> 
     const root = under ? ref(h.doc, under) : h.doc.inst[h.doc.root];
     const name = optStr(a.name);
     const cls = optStr(a.class);
-    const re = name ? new RegExp(name.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*'), 'i') : undefined;
+    // "*" matches anything: the pieces around it have to appear in order.
+    const pieces = name?.toLowerCase().split('*').filter(Boolean);
+    const named = (n: string) => {
+      const low = n.toLowerCase();
+      let at = 0;
+      for (const p of pieces ?? []) {
+        const i = low.indexOf(p, at);
+        if (i < 0) return false;
+        at = i + p.length;
+      }
+      return true;
+    };
     const limit = optInt(a.limit, 1, 500) ?? 100;
     const hits: string[] = [];
     for (const id of descendants(h.doc, root.id)) {
       const inst = h.doc.inst[id];
       if (id === h.doc.root || !inst) continue;
       if (cls && inst.cls !== cls) continue;
-      if (re && !re.test(inst.name)) continue;
+      if (pieces && !named(inst.name)) continue;
       hits.push(`${pathOf(h.doc, id)} [${inst.cls}] #${id} ${brief(inst)}`);
       if (hits.length >= limit) break;
     }
@@ -340,6 +355,7 @@ export const TOOL_IMPLS: Record<string, (host: ToolHost, args: Args) => string> 
     const offset = vec3(a.offset);
     const rotate = vec3(a.rotate);
     const pattern = optStr(a.name_pattern);
+    if (h.maxInstances && Object.keys(h.doc.inst).length + count * descendants(h.doc, src.id).length > h.maxInstances) throw new Error('That many copies would make the game too big. Make fewer.');
     const tx = new Tx(h.doc);
     const made: string[] = [];
     for (let k = 1; k <= count; k++) {
@@ -437,11 +453,11 @@ export const TOOL_IMPLS: Record<string, (host: ToolHost, args: Args) => string> 
     for (const id in h.doc.inst) {
       const inst = h.doc.inst[id];
       if (!isScript(inst.cls)) continue;
-      String(inst.p.Source ?? '')
-        .split('\n')
-        .forEach((line, i) => {
-          if (out.length < 200 && (re ? re.test(line) : line.toLowerCase().includes(pattern.toLowerCase()))) out.push(`${pathOf(h.doc, id)}:${i + 1}: ${line.trim()}`);
-        });
+      const lines = String(inst.p.Source ?? '').split('\n');
+      const hits = re ? (h.grep ? h.grep(re, lines) : lines.map((l) => re.test(l))) : lines.map((l) => l.toLowerCase().includes(pattern.toLowerCase()));
+      lines.forEach((line, i) => {
+        if (out.length < 200 && hits[i]) out.push(`${pathOf(h.doc, id)}:${i + 1}: ${line.trim()}`);
+      });
     }
     return out.length ? out.join('\n') : 'No matches.';
   },

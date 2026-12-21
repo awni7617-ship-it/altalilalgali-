@@ -5,6 +5,7 @@ import { runtime } from './local/runtime';
 import { allDrafts, restoreDrafts } from './route';
 import './styles.css';
 import './pages.css';
+import './site.css';
 
 function start(saved: Record<string, unknown> = {}) {
   if (__ARTIFACT__) {

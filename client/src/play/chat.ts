@@ -8,6 +8,7 @@ import { lastReply } from '@shared/jobs';
 import { api, type ChatView, type ClaudeStatus, type QueuedAsk } from '../api';
 import { markJobSeen, refreshJobs, watchedFinish } from '../lib/jobs';
 import { loadSettings, useSettings } from '../lib/settings';
+import { isSite } from '../lib/site';
 import { onAIEvent } from '../studio/editor';
 import { finishedAway, markSendFailed, markSending, restoreProgress } from '../studio/progress';
 
@@ -25,6 +26,8 @@ export interface PlayChat {
   limited: boolean;
   /** Messages waiting for the team to finish the current one. */
   queue: QueuedAsk[];
+  /** About the build that is running (your computer dropped off, or came back). */
+  note: string;
 }
 
 export const usePlayChat = create<PlayChat>(() => ({
@@ -39,6 +42,7 @@ export const usePlayChat = create<PlayChat>(() => ({
   lastDone: null,
   limited: false,
   queue: [],
+  note: '',
 }));
 
 const set = usePlayChat.setState;
@@ -102,10 +106,12 @@ function markTitle() {
   document.addEventListener('visibilitychange', back);
 }
 
+let watchStatus: ReturnType<typeof setInterval> | undefined;
+
 /** Load the chat for a game and follow its events (call once per game). */
 export function openChat(projectId: string) {
   off?.();
-  set({ projectId, messages: [], running: false, liveId: null, undoable: new Set(), ideas: STARTER_IDEAS, error: '', lastDone: null, limited: false, queue: [] });
+  set({ projectId, messages: [], running: false, liveId: null, undoable: new Set(), ideas: STARTER_IDEAS, error: '', lastDone: null, limited: false, queue: [], note: '' });
   markJobSeen(projectId);
   void refreshJobs();
   void api.chat(projectId).then(
@@ -117,6 +123,9 @@ export function openChat(projectId: string) {
     () => undefined,
   );
   void refreshStatus();
+  // On the website your computer may connect (or drop off) while you play.
+  clearInterval(watchStatus);
+  if (isSite()) watchStatus = setInterval(() => document.visibilityState === 'visible' && void refreshStatus(), 8000);
   void loadSettings().catch(() => undefined);
 
   const patchLive = (fn: (parts: ChatPart[]) => void) => {
@@ -172,6 +181,10 @@ export function openChat(projectId: string) {
       case 'limits':
         if (ev.info?.status === 'rejected') set({ limited: true });
         break;
+      case 'notice':
+        set({ note: String(ev.text ?? '') });
+        setTimeout(() => get().note === ev.text && /is back/.test(ev.text) && set({ note: '' }), 3000);
+        break;
       case 'queue':
         set({ queue: ev.items ?? [] });
         break;
@@ -191,6 +204,7 @@ export function openChat(projectId: string) {
           messages,
           liveId: null,
           running: false,
+          note: '',
           undoable,
           ideas: ideasFrom(messages),
           error: err,
@@ -217,6 +231,7 @@ export function openChat(projectId: string) {
 }
 
 export function closeChat() {
+  clearInterval(watchStatus);
   const id = get().projectId;
   if (id) markJobSeen(id);
   off?.();

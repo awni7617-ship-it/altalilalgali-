@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProjectMeta } from '@shared/types';
 import { api, timeAgo, type AuthStatus, type ClaudeStatus } from '../api';
 import { AppHeader } from '../components/AppHeader';
+import { ConnectHint } from '../components/ConnectHint';
+import { isSite } from '../lib/site';
 import { ConnectorDialog } from '../components/Modal';
 import { askConfirm, askText } from '../components/Dialogs';
 import { fileBase, saveTextFile } from '../lib/files';
@@ -47,6 +49,7 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
   const [claude, setClaude] = useState<ClaudeStatus | null>(null);
   const avatar = useAvatar((s) => s.prefs);
   const avatarLoaded = useAvatar((s) => s.loaded);
+  const avatarBusy = useAvatar((s) => !!s.busy);
   const [linkHidden, setLinkHidden] = useState(() => ls.get('zest.linkHidden') === '1');
   useEffect(() => void loadAvatar(), []);
   const [prompt, setPromptState] = useState(() => getDraft('dash'));
@@ -68,10 +71,16 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
     document.title = 'Zest Studio';
     void load();
     void api.templates().then(setTemplates);
-    void api.claudeStatus().then(setClaude).catch(() => setClaude({ installed: false }));
+    const look = () => api.claudeStatus().then(setClaude).catch(() => setClaude({ installed: false }));
+    void look();
+    // On the website your computer can come and go while this page is open.
+    const again = isSite() ? setInterval(() => document.visibilityState === 'visible' && void look(), 8000) : undefined;
     if (__ARTIFACT__) void storageKind().then(setStorage);
     const t = setTimeout(() => setSlow(true), 10000);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      clearInterval(again);
+    };
   }, []);
 
   const create = async (template: string, name?: string, initialPrompt?: string) => {
@@ -120,17 +129,30 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
       }}
     >
       <AppHeader path={path} navigate={navigate}>
-        <span className={`pill ${claudeReady ? 'ok' : 'bad'}`} title={claude?.message}>
+        <span
+          className={`pill ${claudeReady ? 'ok' : 'bad'} ${isSite() ? 'link' : ''}`}
+          title={claude?.message}
+          role={isSite() ? 'link' : undefined}
+          tabIndex={isSite() ? 0 : undefined}
+          onClick={isSite() ? () => navigate('/connect') : undefined}
+          onKeyDown={isSite() ? (e) => e.key === 'Enter' && navigate('/connect') : undefined}
+        >
           <span className="dot" />
           {claude === null
             ? 'Checking Claude…'
             : claudeReady
               ? __ARTIFACT__
                 ? 'Claude · your claude.ai plan'
-                : `Claude connected${claude.version ? ` · ${claude.version.split(' ')[0]}` : ''}`
-              : 'Claude not connected'}
+                : isSite()
+                  ? `Claude · ${claude.device}`
+                  : `Claude connected${claude.version ? ` · ${claude.version.split(' ')[0]}` : ''}`
+              : isSite() && claude.connect === 'none'
+                ? 'Connect Claude'
+                : isSite() && claude.connect === 'offline'
+                  ? `${claude.device} is offline`
+                  : 'Claude not connected'}
         </span>
-        {!__ARTIFACT__ && (
+        {!__ARTIFACT__ && !isSite() && (
           <button className="top-btn" onClick={() => setConnector(true)}>
             <Glyph name="link" size={15} /> Connector
           </button>
@@ -219,7 +241,9 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
               </button>
             ))}
           </div>
-          {!claudeReady && claude && (
+          {!claudeReady && claude && isSite() ? (
+            <ConnectHint message={claude.connect === 'none' ? undefined : claude.message} navigate={navigate} />
+          ) : !claudeReady && claude && (
             <div className="notice warn">
               {__ARTIFACT__ ? (
                 <>Claude can’t be reached from this view. Open this page on claude.ai while signed in to build with Claude. You can still build by hand.</>
@@ -234,15 +258,15 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
           {error && <div className="notice err">{error}</div>}
         </section>
 
-        {avatarLoaded && !avatar.roblox && !linkHidden && (
+        {avatarLoaded && !avatar.roblox && !linkHidden && !(isSite() && avatarBusy) && (
           <section className="link-card">
             <YouPic size={46} fallback={auth.user?.displayName ?? ''} />
             <div className="link-card-text">
-              <b>Link your Roblox account</b>
-              <span className="muted">{__ARTIFACT__ ? 'Your Roblox name over your head, and Claude can match your avatar from a screenshot.' : 'Play your games as your own Roblox avatar, with your name over your head.'}</span>
+              <b>{isSite() ? 'Your Roblox avatar didn’t load' : 'Link your Roblox account'}</b>
+              <span className="muted">{isSite() ? 'You can try again, or pick your own look, on the Avatar page.' : __ARTIFACT__ ? 'Your Roblox name over your head, and Claude can match your avatar from a screenshot.' : 'Play your games as your own Roblox avatar, with your name over your head.'}</span>
             </div>
             <button className="btn primary" onClick={() => navigate('/avatar')}>
-              Link account
+              {isSite() ? 'Avatar' : 'Link account'}
             </button>
             <button
               className="icon-btn"

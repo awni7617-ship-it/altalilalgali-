@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api, type AuthStatus } from './api';
 import { Login } from './pages/Login';
+import { isSite, setSite } from './lib/site';
 import { Dashboard } from './pages/Dashboard';
 import { DialogHost } from './components/Dialogs';
 import { currentPath, go, ROUTE_EVENT } from './route';
@@ -11,6 +12,10 @@ const Studio = lazy(() => import('./studio/Studio').then((m) => ({ default: m.St
 const PlayView = lazy(() => import('./play/PlayView').then((m) => ({ default: m.PlayView })));
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })));
 const ThumbnailGallery = lazy(() => import('./pages/ThumbnailGallery').then((m) => ({ default: m.ThumbnailGallery })));
+const ConnectPage = lazy(() => (__ARTIFACT__ ? Promise.reject(new Error('website only')) : import('./pages/Connect')).then((m) => ({ default: m.ConnectPage })));
+const Landing = lazy(() => (__ARTIFACT__ ? Promise.reject(new Error('website only')) : import('./pages/Landing')).then((m) => ({ default: m.Landing })));
+const Privacy = lazy(() => (__ARTIFACT__ ? Promise.reject(new Error('website only')) : import('./pages/Landing')).then((m) => ({ default: m.Privacy })));
+const Terms = lazy(() => (__ARTIFACT__ ? Promise.reject(new Error('website only')) : import('./pages/Landing')).then((m) => ({ default: m.Terms })));
 const AvatarPage = lazy(() => import('./pages/AvatarPage').then((m) => ({ default: m.AvatarPage })));
 
 const Loading = ({ text }: { text?: string }) => (
@@ -51,7 +56,10 @@ function Routes() {
   const refresh = useCallback(() => {
     api
       .authStatus()
-      .then(setAuth)
+      .then((a) => {
+        setSite(!!a.site, a.contact);
+        setAuth(a);
+      })
       .catch((e) => setFailed((e as Error).message));
   }, []);
   useEffect(refresh, [refresh]);
@@ -85,7 +93,8 @@ function Routes() {
 
   useEffect(() => {
     if (!auth) return;
-    if (!auth.user && path !== '/login') navigate('/login');
+    const open = isSite() && (path === '/' || path === '/privacy' || path === '/terms');
+    if (!auth.user && path !== '/login' && !open) navigate(isSite() ? `/login?next=${encodeURIComponent(path + location.search)}` : '/login');
     if (auth.user && path === '/login') navigate('/');
   }, [auth, path, navigate]);
 
@@ -96,7 +105,17 @@ function Routes() {
       </div>
     );
   if (!auth) return <div className="boot"><div className="spinner" /></div>;
+  if (!__ARTIFACT__ && isSite()) {
+    const page = path === '/privacy' ? <Privacy /> : path === '/terms' ? <Terms /> : !auth.user ? <Landing configured={auth.robloxConfigured} /> : null;
+    if (page) return <Suspense fallback={<Loading />}>{page}</Suspense>;
+  }
   if (!auth.user) return <Login auth={auth} onLocal={refresh} />;
+  if (!__ARTIFACT__ && isSite() && path.startsWith('/connect'))
+    return (
+      <Suspense fallback={<Loading />}>
+        <ConnectPage auth={auth} path={path} navigate={navigate} />
+      </Suspense>
+    );
 
   const play = /^\/play\/([\w-]+)/.exec(path);
   if (play)

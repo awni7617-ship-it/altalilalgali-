@@ -15,6 +15,8 @@ export interface RobloxAvatarOptions {
   /** URL the page loads files from: <fileBase><userId>/<name>. */
   fileBase: string;
   fetch?: Fetch;
+  /** Keep at most this many accounts' files (the oldest go first). */
+  keep?: number;
   /** Wait between checks while Roblox renders the 3D avatar. */
   pollMs?: number;
 }
@@ -168,7 +170,16 @@ export class RobloxAvatars {
       if (len > 0.01) model.front = [fx / len, fz / len];
     }
     fs.writeFileSync(metaFile, JSON.stringify(model));
+    this.prune();
     return strip(model);
+  }
+
+  private prune() {
+    if (!this.o.keep) return;
+    const all = fs.readdirSync(this.o.dir).filter(isUserId);
+    if (all.length <= this.o.keep) return;
+    const at = (id: string) => fs.statSync(path.join(this.o.dir, id, 'model.json'), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    for (const id of all.sort((a, b) => at(a) - at(b)).slice(0, all.length - this.o.keep)) fs.rmSync(path.join(this.o.dir, id), { recursive: true, force: true });
   }
 
   /** A cached file, for the page to load. */

@@ -2,21 +2,34 @@
 // app starts and to any other Claude client you connect (Claude Desktop, Claude Code).
 // The tool logic itself lives in shared/aitools.ts, which the browser build uses too.
 
+import vm from 'node:vm';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { runTool, TOOL_SPECS, type ToolHost } from '../shared/aitools';
 import { normalizeSkillPrefs, READ_SKILL_SPEC, readSkill, skillCatalog } from '../shared/skills';
-import { isAncestor, newId, resolveRef, type Tx } from '../shared/doc';
+import { applyPatch, isAncestor, newId, resolveRef, type Tx } from '../shared/doc';
+import { LIMITS, SITE } from './config';
 import { isOpenInBrowser, requestScreenshot, roomSelection, serverPatch } from './realtime';
-import { getProject, getSettings, listProjects, recordAIChanges, updateSettings, type Project } from './storage';
+import type { Project, Store } from './storage';
 
 export interface ToolContext {
+  /** Whose games these tools can see. */
+  store: Store;
   /** Fixed project for runs started from the studio chat. */
   projectId?: string;
   /** Undo group for this AI turn. */
   runId?: string;
   /** Called after every change so the chat can show progress. */
   onChange?: (summary: string) => void;
+}
+
+/** On a shared server a pattern that would take forever is stopped, so it can't hold everyone up. */
+export function timedGrep(re: RegExp, lines: string[]): boolean[] {
+  try {
+    return vm.runInNewContext('lines.map((l) => re.test(l))', { re, lines }, { timeout: 500 }) as boolean[];
+  } catch {
+    throw new Error('That pattern takes too long to search for. Use a simpler one, or plain text.');
+  }
 }
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
@@ -117,6 +130,7 @@ const EXTRA_DESC: Record<string, string> = {
 };
 
 export function buildMcpServer(ctx: ToolContext): McpServer {
+  const { store } = ctx;
   const server = new McpServer(
     { name: 'zest-studio', version: '1.0.0' },
     {
@@ -129,8 +143,8 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
   );
 
   const project = (): Project => {
-    const id = ctx.projectId || getSettings().lastProjectId || listProjects()[0]?.id;
-    const p = id ? getProject(id) : undefined;
+    const id = ctx.projectId || store.getSettings().lastProjectId || store.listProjects()[0]?.id;
+    const p = id ? store.getProject(id) : undefined;
     if (!p) throw new Error('No project is open. Open a game in Zest Studio first (or call open_project).');
     return p;
   };
@@ -139,12 +153,19 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     doc: p.doc,
     name: p.meta.name,
     selection: () => roomSelection(p.meta.id),
+    maxInstances: Number.isFinite(LIMITS.instances) ? LIMITS.instances : undefined,
+    grep: SITE ? timedGrep : undefined,
     commit: (tx: Tx, label: string) => {
       tx.label = label;
       const patch = tx.commit('ai', ctx.runId ?? 'ext-' + newId());
       if (patch) {
+        const grew = patch.changes.some((c) => c.after && !c.before);
+        if (grew && Object.keys(p.doc.inst).length > LIMITS.instances) {
+          applyPatch(p.doc, patch, 'before'); // the edit is already in the game: take it back
+          throw new Error(`This game is full (${LIMITS.instances.toLocaleString('en')} things is the most). Delete some, or build with fewer, bigger parts.`);
+        }
         serverPatch(p, patch);
-        if (ctx.runId) recordAIChanges(p.meta.id, ctx.runId, label, patch.changes);
+        if (ctx.runId) store.recordAIChanges(p.meta.id, ctx.runId, label, patch.changes);
         ctx.onChange?.(label);
       }
       return patch;
@@ -188,7 +209,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
 
   // Skills: expert guides (see shared/skills). Runs started by Zest list them in the system
   // prompt; other Claude clients can list them here.
-  const skillPrefs = () => normalizeSkillPrefs(getSettings().skills);
+  const skillPrefs = () => normalizeSkillPrefs(store.getSettings().skills);
   server.registerTool(
     READ_SKILL_SPEC.name,
     { title: 'Read a skill guide', description: READ_SKILL_SPEC.description, inputSchema: { id: z.string().describe('Skill id, e.g. "particle-vfx"') } },
@@ -208,15 +229,15 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
 
   // Project management (useful when connecting from another Claude client).
   server.registerTool('list_projects', { title: 'List games', description: 'List the games (projects) in Zest Studio. The active one is marked.', inputSchema: {} }, () => {
-    const active = ctx.projectId || getSettings().lastProjectId;
-    return text(listProjects().map((m) => `${m.id === active ? '▶' : ' '} ${m.name} (id ${m.id}, ${m.instanceCount ?? 0} instances, ${m.scriptCount ?? 0} scripts)`).join('\n') || 'No games yet.');
+    const active = ctx.projectId || store.getSettings().lastProjectId;
+    return text(store.listProjects().map((m) => `${m.id === active ? '▶' : ' '} ${m.name} (id ${m.id}, ${m.instanceCount ?? 0} instances, ${m.scriptCount ?? 0} scripts)`).join('\n') || 'No games yet.');
   });
 
   if (!ctx.projectId) {
     server.registerTool('open_project', { title: 'Switch game', description: 'Choose which game the other tools work on.', inputSchema: { project_id: z.string() } }, (args) => {
-      const p = getProject(args.project_id) ?? getProject(listProjects().find((m) => m.name.toLowerCase() === args.project_id.toLowerCase())?.id ?? '');
+      const p = store.getProject(args.project_id) ?? store.getProject(store.listProjects().find((m) => m.name.toLowerCase() === args.project_id.toLowerCase())?.id ?? '');
       if (!p) return fail('No such project. Use list_projects.');
-      updateSettings({ lastProjectId: p.meta.id });
+      store.updateSettings({ lastProjectId: p.meta.id });
       return text(`Now working on "${p.meta.name}".`);
     });
   }

@@ -1,3 +1,4 @@
+import { isSite } from '../lib/site';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, ChatPart } from '@shared/types';
 import { pickSkills, SKILL_CATS, enabledSkills, findSkill, type Skill, type SkillPrefs } from '@shared/skills';
@@ -284,6 +285,10 @@ export function AIPanel() {
     );
     void refreshStatus();
     trackBuildProgress();
+    // On the website your computer may connect (or drop off) while the studio is open.
+    if (!isSite()) return;
+    const t = setInterval(() => document.visibilityState === 'visible' && void refreshStatus(), 8000);
+    return () => clearInterval(t);
   }, [refreshStatus]);
 
   /** The chat as the backend has it (on open, and after coming back to the page). */
@@ -667,7 +672,7 @@ export function AIPanel() {
         <textarea
           ref={ta}
           value={input}
-          placeholder={ready ? (running ? 'Type your next idea: it goes once this one is done…' : 'Ask Claude to build or change something…') : __ARTIFACT__ ? 'Claude isn’t available in this view' : 'Connect Claude Code to start'}
+          placeholder={ready ? (running ? 'Type your next idea: it goes once this one is done…' : 'Ask Claude to build or change something…') : __ARTIFACT__ ? 'Claude isn’t available in this view' : isSite() ? 'Connect your Claude to start' : 'Connect Claude Code to start'}
           rows={2}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -779,6 +784,17 @@ function ClaudeHelp({ status, onRetry }: { status: ClaudeStatus; onRetry: () => 
       <div className="claude-help">
         <h4>Claude isn’t available here</h4>
         <p>Zest talks to Claude through your claude.ai account. Open this page on claude.ai while signed in, and allow it to use Claude when asked.</p>
+        <p className="muted small">You can still build by hand, and download your game at any time.</p>
+      </div>
+    );
+  if (isSite())
+    return (
+      <div className="claude-help">
+        <h4>Connect your Claude</h4>
+        <p>{status.message ?? 'Your games are built by Claude Code on your own computer, on your own Claude plan.'}</p>
+        <a className="btn primary" href="/connect">
+          Open the Connect page
+        </a>
         <p className="muted small">You can still build by hand, and download your game at any time.</p>
       </div>
     );

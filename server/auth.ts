@@ -1,11 +1,13 @@
-// "Sign in with Roblox" (OAuth 2.0 + PKCE) and signed session cookies.
-// Only one Roblox account (the owner) can ever use this app.
+// "Sign in with Roblox" (OAuth 2.0 + PKCE) and signed session cookies. Roblox's own page does the
+// sign-in: Zest never sees a password. A personal studio belongs to one Roblox account (the owner);
+// a website (site mode) opens an account for everyone who signs in.
 
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response, Router } from 'express';
 import express from 'express';
-import { PUBLIC_URL, ROBLOX, robloxConfigured, SESSION_SECRET } from './config';
-import { getRobloxTokens, getSettings, setRobloxTokens, updateSettings } from './storage';
+import { canPublish, CONTACT, PUBLIC_URL, ROBLOX, ROBLOX_OAUTH, robloxConfigured, SESSION_SECRET, SITE } from './config';
+import { perIp } from './limits';
+import { LimitError, myStore, openAccount, userStore, type Store } from './storage';
 
 export interface SessionUser {
   userId: string;
@@ -14,6 +16,13 @@ export interface SessionUser {
   avatar?: string;
   local?: boolean;
 }
+
+/** Who is asking, and the only store they can touch. */
+export interface Session {
+  user: SessionUser;
+  store: Store;
+}
+export type AuthedRequest = Request & { user: SessionUser; store: Store };
 
 const COOKIE = 'zest_session';
 const TMP_COOKIE = 'zest_oauth';
@@ -47,7 +56,12 @@ export function parseCookies(header: string | undefined): Record<string, string>
   const out: Record<string, string> = {};
   for (const part of (header ?? '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try {
+      out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      /* not one of ours */
+    }
   }
   return out;
 }
@@ -58,27 +72,32 @@ function setCookie(res: Response, name: string, value: string, maxAgeMs: number)
   res.append('Set-Cookie', parts.join('; '));
 }
 
-export function sessionFromCookieHeader(header: string | undefined): SessionUser | undefined {
-  const s = verify<SessionUser & { exp: number }>(parseCookies(header)[COOKIE]);
-  if (!s) return undefined;
+export function sessionFromCookieHeader(header: string | undefined): Session | undefined {
+  const s = verify<SessionUser & { exp: number; sv?: number }>(parseCookies(header)[COOKIE]);
+  if (!s || typeof s.userId !== 'string') return undefined;
+  if (SITE) {
+    if (s.local) return undefined;
+    const store = userStore(s.userId);
+    const account = store?.account();
+    // Deleted accounts and "sign out everywhere" end the session.
+    if (!store || !account || account.sessions !== s.sv) return undefined;
+    return { user: { userId: account.userId, username: account.username, displayName: account.displayName, avatar: account.avatar }, store };
+  }
   // If Roblox sign-in got configured after using local mode, local sessions stop working.
   if (s.local && !localModeAllowed()) return undefined;
-  const owner = getSettings().owner;
+  const store = myStore();
+  const owner = store.getSettings().owner;
   if (!s.local && owner && owner.userId !== s.userId) return undefined;
-  return s;
-}
-
-export function getUser(req: Request): SessionUser | undefined {
-  return sessionFromCookieHeader(req.headers.cookie);
+  return { user: { userId: s.userId, username: s.username, displayName: s.displayName, avatar: s.avatar, local: s.local }, store };
 }
 
 export function requireUser(req: Request, res: Response, next: NextFunction) {
-  const u = getUser(req);
-  if (!u) {
+  const s = sessionFromCookieHeader(req.headers.cookie);
+  if (!s) {
     res.status(401).json({ error: 'Not signed in' });
     return;
   }
-  (req as Request & { user: SessionUser }).user = u;
+  Object.assign(req, s);
   next();
 }
 
@@ -90,12 +109,12 @@ function isLoopback(req: Request): boolean {
 
 /** Local mode = no Roblox OAuth app configured yet; allowed only from this computer. */
 export function localModeAllowed(): boolean {
-  return !robloxConfigured();
+  return !SITE && !robloxConfigured();
 }
 
-const AUTHORIZE_URL = 'https://apis.roblox.com/oauth/v1/authorize';
-const TOKEN_URL = 'https://apis.roblox.com/oauth/v1/token';
-const USERINFO_URL = 'https://apis.roblox.com/oauth/v1/userinfo';
+const AUTHORIZE_URL = `${ROBLOX_OAUTH}/authorize`;
+const TOKEN_URL = `${ROBLOX_OAUTH}/token`;
+const USERINFO_URL = `${ROBLOX_OAUTH}/userinfo`;
 
 async function tokenRequest(params: Record<string, string>) {
   const res = await fetch(TOKEN_URL, {
@@ -109,13 +128,13 @@ async function tokenRequest(params: Record<string, string>) {
 }
 
 /** A valid Roblox access token (refreshing if needed), for Open Cloud publishing. */
-export async function robloxAccessToken(): Promise<string> {
-  const t = getRobloxTokens();
+export async function robloxAccessToken(store: Store): Promise<string> {
+  const t = store.getRobloxTokens();
   if (!t) throw new Error('Sign in with Roblox again to allow publishing.');
   if (t.expiresAt - 60_000 > Date.now()) return t.accessToken;
   if (!t.refreshToken) throw new Error('Roblox session expired. Sign out and sign in again.');
   const data = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refreshToken });
-  setRobloxTokens({
+  store.setRobloxTokens({
     accessToken: data.access_token,
     refreshToken: data.refresh_token ?? t.refreshToken,
     expiresAt: Date.now() + data.expires_in * 1000,
@@ -127,34 +146,59 @@ export async function robloxAccessToken(): Promise<string> {
 function ownerMatches(info: { sub: string; preferred_username?: string }): boolean {
   const want = ROBLOX.owner.toLowerCase();
   if (want) return info.sub === want || (info.preferred_username ?? '').toLowerCase() === want;
-  const saved = getSettings().owner;
+  const saved = myStore().getSettings().owner;
   return !saved || saved.userId === info.sub;
+}
+
+/** Tell Roblox to forget the permission it gave (when an account is deleted). */
+export async function revokeRoblox(store: Store) {
+  const t = store.getRobloxTokens();
+  if (!t) return;
+  await fetch(`${TOKEN_URL}/revoke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: ROBLOX.clientId, client_secret: ROBLOX.clientSecret, token: t.refreshToken ?? t.accessToken }),
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => undefined);
+}
+
+/** Where to go after signing in: a page of ours, never another site. */
+function localPath(v: unknown): string {
+  if (typeof v !== 'string' || !v.startsWith('/') || v.length > 300) return '/';
+  try {
+    const u = new URL(v, PUBLIC_URL);
+    return u.origin === new URL(PUBLIC_URL).origin ? u.pathname + u.search : '/';
+  } catch {
+    return '/';
+  }
 }
 
 export function authRouter(): Router {
   const r = express.Router();
 
   r.get('/auth/status', (req, res) => {
-    const u = getUser(req);
+    const u = sessionFromCookieHeader(req.headers.cookie)?.user;
     res.json({
       user: u ?? null,
+      site: SITE,
+      contact: SITE ? CONTACT : undefined,
       robloxConfigured: robloxConfigured(),
       localAllowed: localModeAllowed() && isLoopback(req),
-      ownerLocked: !!(ROBLOX.owner || getSettings().owner),
+      ownerLocked: !SITE && !!(ROBLOX.owner || myStore().getSettings().owner),
       redirectUri: ROBLOX.redirectUri,
     });
   });
 
-  r.get('/auth/roblox', (_req, res) => {
+  r.get('/auth/roblox', perIp('signin', 30, 5 * 60_000), (req, res) => {
     if (!robloxConfigured()) {
-      res.redirect('/login?error=' + encodeURIComponent('Roblox sign-in is not set up yet. Add ROBLOX_CLIENT_ID and ROBLOX_CLIENT_SECRET to .env (see README).'));
+      res.redirect('/login?error=' + encodeURIComponent(SITE ? 'Roblox sign-in isn’t switched on yet. Please come back soon.' : 'Roblox sign-in is not set up yet. Add ROBLOX_CLIENT_ID and ROBLOX_CLIENT_SECRET to .env (see README).'));
       return;
     }
     const state = b64u(crypto.randomBytes(16));
     const nonce = b64u(crypto.randomBytes(16));
     const verifier = b64u(crypto.randomBytes(48));
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-    setCookie(res, TMP_COOKIE, sign({ state, verifier, nonce, exp: Date.now() + 10 * 60_000 }), 10 * 60_000);
+    setCookie(res, TMP_COOKIE, sign({ state, verifier, nonce, next: localPath(req.query.next), exp: Date.now() + 10 * 60_000 }), 10 * 60_000);
     const url = new URL(AUTHORIZE_URL);
     url.search = new URLSearchParams({
       client_id: ROBLOX.clientId,
@@ -169,12 +213,12 @@ export function authRouter(): Router {
     res.redirect(url.toString());
   });
 
-  r.get('/auth/callback', async (req, res) => {
+  r.get('/auth/callback', perIp('callback', 30, 5 * 60_000), async (req, res) => {
     const fail = (msg: string) => res.redirect('/login?error=' + encodeURIComponent(msg));
     try {
       if (req.query.error) return fail(String(req.query.error_description || req.query.error));
-      const tmp = verify<{ state: string; verifier: string }>(parseCookies(req.headers.cookie)[TMP_COOKIE]);
-      if (!tmp || tmp.state !== req.query.state) return fail('Sign-in expired or was tampered with. Please try again.');
+      const tmp = verify<{ state: string; verifier: string; next?: string }>(parseCookies(req.headers.cookie)[TMP_COOKIE]);
+      if (!tmp || typeof tmp.state !== 'string' || tmp.state !== req.query.state) return fail('Sign-in expired or was tampered with. Please try again.');
       setCookie(res, TMP_COOKIE, '', 0);
       const tokens = await tokenRequest({
         grant_type: 'authorization_code',
@@ -185,23 +229,34 @@ export function authRouter(): Router {
       const infoRes = await fetch(USERINFO_URL, { headers: { Authorization: `Bearer ${tokens.access_token}` } });
       if (!infoRes.ok) return fail(`Could not read your Roblox profile (${infoRes.status}).`);
       const info = (await infoRes.json()) as { sub: string; name?: string; nickname?: string; preferred_username?: string; picture?: string };
-      if (!ownerMatches(info)) return fail(`This studio belongs to someone else. @${info.preferred_username ?? info.sub} is not allowed.`);
-      if (!getSettings().owner) updateSettings({ owner: { userId: info.sub, username: info.preferred_username ?? info.sub } });
-      setRobloxTokens({
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
-        expiresAt: Date.now() + tokens.expires_in * 1000,
-        scope: tokens.scope,
-      });
       const user: SessionUser = {
-        userId: info.sub,
+        userId: String(info.sub),
         username: info.preferred_username ?? info.sub,
         displayName: info.nickname || info.name || info.preferred_username || 'Builder',
         avatar: info.picture,
       };
-      setCookie(res, COOKIE, sign({ ...user, exp: Date.now() + MAX_AGE }), MAX_AGE);
-      res.redirect('/');
+      let store: Store;
+      if (SITE) store = openAccount({ userId: user.userId, username: user.username, displayName: user.displayName, avatar: user.avatar });
+      else {
+        if (!ownerMatches(info)) return fail(`This studio belongs to someone else. @${user.username} is not allowed.`);
+        store = myStore();
+        if (!store.getSettings().owner) store.updateSettings({ owner: { userId: user.userId, username: user.username } });
+      }
+      // Only publishing needs Roblox after this; a website doesn't keep what it won't use.
+      if (!SITE || canPublish())
+        store.setRobloxTokens({
+          accessToken: tokens.access_token,
+          refreshToken: tokens.refresh_token,
+          expiresAt: Date.now() + tokens.expires_in * 1000,
+          scope: tokens.scope,
+        });
+      setCookie(res, COOKIE, sign({ ...user, sv: SITE ? store.account()?.sessions : undefined, exp: Date.now() + MAX_AGE }), MAX_AGE);
+      res.redirect(localPath(tmp.next));
     } catch (e) {
+      if (SITE && !(e instanceof LimitError)) {
+        console.error(`[auth] ${(e as Error).message}`);
+        return fail('Roblox sign-in didn’t finish. Please try again.');
+      }
       fail((e as Error).message);
     }
   });

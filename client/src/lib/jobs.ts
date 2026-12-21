@@ -2,6 +2,7 @@
 // finished while you were away. The record lives with your games (see shared/jobs); which ones
 // you have already looked at is kept in this browser.
 
+import { isSite } from './site';
 import { create } from 'zustand';
 import { normalizeJobs, type Jobs } from '@shared/jobs';
 import { api } from '../api';
@@ -39,7 +40,11 @@ export function watchedFinish(projectId: string) {
 /** Why a build paused, for the notices. */
 export function pauseWhy(why?: string): string {
   return why === 'restart'
-    ? 'when Zest restarted on your computer.'
+    ? isSite()
+      ? 'when the website was updated.'
+      : 'when Zest restarted on your computer.'
+    : why === 'offline'
+      ? 'when your computer went offline.'
     : why === 'switched'
       ? 'when you opened another game.'
       : __ARTIFACT__

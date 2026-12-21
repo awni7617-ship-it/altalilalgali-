@@ -7,12 +7,22 @@ const env = process.env;
 
 export const ROOT_DIR = process.cwd();
 export const DATA_DIR = path.resolve(env.DATA_DIR || path.join(ROOT_DIR, 'data'));
-fs.mkdirSync(path.join(DATA_DIR, 'projects'), { recursive: true });
-fs.mkdirSync(path.join(DATA_DIR, 'claude-workspace'), { recursive: true });
+
+/**
+ * Site mode: a public website where anyone signs in with their own Roblox account and connects
+ * their own Claude (through zest-connect on their computer). Off, Zest is a personal studio that
+ * belongs to one person and runs Claude on this computer.
+ */
+export const SITE = env.ZEST_SITE === '1' || env.ZEST_SITE === 'true';
+fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!SITE) fs.mkdirSync(path.join(DATA_DIR, 'claude-workspace'), { recursive: true });
 
 export const PORT = Number(env.PORT || 3000);
-export const HOST = env.HOST || '127.0.0.1';
-export const PUBLIC_URL = (env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+export const HOST = env.HOST || (SITE ? '0.0.0.0' : '127.0.0.1');
+/** Hosts tell us our own address: Render sets RENDER_EXTERNAL_URL, Railway RAILWAY_PUBLIC_DOMAIN, Fly FLY_APP_NAME. */
+const hostedUrl =
+  env.RENDER_EXTERNAL_URL || (env.RAILWAY_PUBLIC_DOMAIN && `https://${env.RAILWAY_PUBLIC_DOMAIN}`) || (env.FLY_APP_NAME && `https://${env.FLY_APP_NAME}.fly.dev`) || '';
+export const PUBLIC_URL = (env.PUBLIC_URL || (SITE && hostedUrl) || `http://localhost:${PORT}`).replace(/\/$/, '');
 
 export const ROBLOX = {
   clientId: env.ROBLOX_CLIENT_ID || '',
@@ -22,6 +32,8 @@ export const ROBLOX = {
   /** Only this Roblox user id (or username) may sign in. Empty = first sign-in claims the app. */
   owner: (env.OWNER_ROBLOX_USER || '').trim(),
 };
+/** Where "Sign in with Roblox" talks to (only changed by tests, to a stand-in). */
+export const ROBLOX_OAUTH = (env.ROBLOX_OAUTH_URL || 'https://apis.roblox.com/oauth/v1').replace(/\/$/, '');
 export const robloxConfigured = () => !!(ROBLOX.clientId && ROBLOX.clientSecret);
 export const canPublish = () => ROBLOX.scopes.split(/\s+/).includes('universe-places:write');
 
@@ -29,6 +41,27 @@ export const CLAUDE = {
   bin: env.CLAUDE_BIN || '',
   defaultModel: env.CLAUDE_MODEL || 'sonnet',
 };
+
+const num = (v: string | undefined, fallback: number) => (Number(v) > 0 ? Number(v) : fallback);
+
+/** What one person may use. On a personal studio there are no limits; a shared server needs them. */
+export const LIMITS = SITE
+  ? {
+      games: num(env.ZEST_MAX_GAMES, 50),
+      /** Things in one game. */
+      instances: num(env.ZEST_MAX_INSTANCES, 40_000),
+      gameBytes: num(env.ZEST_MAX_GAME_MB, 16) * 1024 * 1024,
+      userBytes: num(env.ZEST_USER_MB, 200) * 1024 * 1024,
+      /** Builds one person can have running at once. */
+      runs: num(env.ZEST_MAX_RUNS, 3),
+      /** New accounts are turned away after this many (0 = no limit). */
+      users: num(env.ZEST_MAX_USERS, 0),
+      devices: 5,
+    }
+  : { games: Infinity, instances: Infinity, gameBytes: Infinity, userBytes: Infinity, runs: Infinity, users: 0, devices: 0 };
+
+/** Site mode: how people reach whoever runs it (shown on the privacy and terms pages). */
+export const CONTACT = (env.ZEST_CONTACT || '').trim();
 
 /** Keep the computer awake while Claude builds (set ZEST_KEEP_AWAKE=0 to let it sleep). */
 export const KEEP_AWAKE = env.ZEST_KEEP_AWAKE !== '0';
@@ -46,9 +79,6 @@ function loadSecret(): string {
   }
 }
 export const SESSION_SECRET = loadSecret();
-
-/** Token the spawned Claude Code process uses to reach our MCP endpoint (changes every start). */
-export const INTERNAL_MCP_TOKEN = crypto.randomBytes(24).toString('hex');
 
 /** True when a browser request comes from this app's own pages (blocks other sites, even other localhost ports). */
 export function sameOrigin(origin: string | undefined, host: string | undefined): boolean {

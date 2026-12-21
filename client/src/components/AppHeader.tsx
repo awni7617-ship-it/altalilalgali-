@@ -2,6 +2,7 @@
 // on the right (Claude status, account…).
 
 import type { ReactNode } from 'react';
+import { isSite } from '../lib/site';
 import { Glyph } from '../studio/icons';
 
 const TABS = [
@@ -11,7 +12,10 @@ const TABS = [
   { to: '/settings', label: 'Settings', icon: 'settings' as const, match: (p: string) => p.startsWith('/settings') },
 ];
 
+const CONNECT = { to: '/connect', label: 'Connect', icon: 'link' as const, match: (p: string) => p.startsWith('/connect') };
+
 export function AppHeader({ path, navigate, children }: { path: string; navigate: (to: string) => void; children?: ReactNode }) {
+  const tabs = isSite() ? [...TABS.slice(0, 3), CONNECT, TABS[3]] : TABS;
   return (
     <>
     <header className="dash-head">
@@ -20,7 +24,7 @@ export function AppHeader({ path, navigate, children }: { path: string; navigate
         <span className="brand-name">Zest Studio</span>
       </button>
       <nav className="page-tabs">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t.to} className={t.match(path) ? 'on' : ''} onClick={() => navigate(t.to)}>
             <Glyph name={t.icon} size={15} />
             <span>{t.label}</span>
@@ -32,7 +36,7 @@ export function AppHeader({ path, navigate, children }: { path: string; navigate
     </header>
     {/* Phones: the page tabs live at the bottom, under your thumb. */}
     <nav className="tabbar" aria-label="Pages">
-      {TABS.map((t) => (
+      {tabs.map((t) => (
         <button key={t.to} className={t.match(path) ? 'on' : ''} onClick={() => navigate(t.to)}>
           <Glyph name={t.icon} size={21} />
           <span>{t.label}</span>

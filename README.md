@@ -97,6 +97,12 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
 - **Private.** It runs on your computer. It's locked to *your* Roblox account. Your projects are plain files
   in `data/`.
 
+## Zest as a website for everyone
+
+The same code can run as a public website: people sign in with their own Roblox account, connect their own Claude by
+running one line on their computer, and build from any device. The website never runs Claude itself and never sees
+anyone's sign-in. **[Step-by-step guide: docs/WEBSITE.md](docs/WEBSITE.md)**
+
 ## Zest Studio as a Claude artifact (nothing to install)
 
 The same studio also runs as a claude.ai artifact, a page inside Claude. You don't need a server, a terminal or
@@ -320,12 +326,14 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 
 ```bash
 npm run dev        # server + hot-reloading client on http://localhost:3000
-npm test           # .rbxlx round-trip, document, effects, skills, thumbnail, avatar and build-record tests
+npm test           # .rbxlx round-trip, document, effects, skills, thumbnail, avatar, build-record and website tests
 npm run typecheck
 ```
 
 - `server/`: Express + WebSocket server, Roblox OAuth, project storage, the Claude Code runner
   (`claude.ts`), and the MCP tools Claude uses (`tools.ts`).
+- `connect/`: `zest-connect`, the program that runs a person's own Claude Code for the website (`server/bridge.ts` is
+  the other end).
 - `shared/`: the place model, Roblox class/property definitions, `.rbxlx` import/export, templates.
 - `client/`: React UI. The 3D engine (three.js) is in `client/src/studio/engine/`.
 - `client/src/local/`: the artifact build's browser-only backend: storage (`store.ts`), the local API

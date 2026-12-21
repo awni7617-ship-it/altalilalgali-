@@ -13,7 +13,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
     credentials: 'same-origin',
   });
   if (res.status === 401 && !url.startsWith('/auth/')) {
-    if (location.pathname !== '/login') location.href = '/login';
+    if (location.pathname !== '/login') location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
     throw new Error('Not signed in');
   }
   const ct = res.headers.get('content-type') ?? '';
@@ -36,6 +36,9 @@ export interface AuthStatus {
   localAllowed: boolean;
   ownerLocked: boolean;
   redirectUri: string;
+  /** A public website (many accounts), not a personal studio. */
+  site?: boolean;
+  contact?: string;
 }
 
 export interface ClaudeStatus {
@@ -44,6 +47,26 @@ export interface ClaudeStatus {
   loggedIn?: boolean;
   authMethod?: string;
   message?: string;
+  /** Website only: how the linked computer is doing, and its name. */
+  connect?: 'none' | 'offline' | 'no-claude' | 'signed-out' | 'ready';
+  device?: string;
+}
+
+/** The website's Connect page. */
+export interface ConnectInfo {
+  command: string;
+  claude: ClaudeStatus;
+  devices: { id: string; name: string; platform: string; createdAt: number; lastSeen?: number; online: boolean; outdated?: boolean }[];
+}
+
+export interface AccountInfo {
+  username: string;
+  displayName: string;
+  createdAt: number;
+  usedBytes: number;
+  maxBytes: number;
+  games: number;
+  maxGames: number;
 }
 
 export interface AppSettings {
@@ -159,14 +182,24 @@ const serverApi = {
   kvList: (prefix: string) => req<KvEntry[]>('GET', `/api/kv?prefix=${encodeURIComponent(prefix)}`),
   connector: () => req<{ url: string; claudeCode: string; desktopConfig: unknown }>('GET', '/api/connector'),
   rotateConnector: () => req<{ url: string }>('POST', '/api/connector/rotate'),
+  // Website only: linked computers and your account.
+  connectInfo: () => req<ConnectInfo>('GET', '/api/connect'),
+  connectLook: (code: string) => req<{ name: string; platform: string }>('POST', '/api/connect/look', { code }),
+  connectApprove: (code: string) => req<{ ok: boolean; name: string }>('POST', '/api/connect/approve', { code }),
+  connectDeny: (code: string) => req('POST', '/api/connect/deny', { code }),
+  connectRemove: (id: string) => req('DELETE', `/api/connect/devices/${encodeURIComponent(id)}`),
+  account: () => req<AccountInfo>('GET', '/api/account'),
+  signOutEverywhere: () => req('POST', '/api/account/signout-everywhere'),
+  deleteAccount: (username: string) => req('POST', '/api/account/delete', { username }),
   /** Your Roblox avatar (signed-in account, or any account by @username): public info only. */
   robloxAvatar: (body: { username?: string; refresh?: boolean }) => req<RobloxAvatarInfo>('POST', '/api/roblox/avatar', body),
 };
 
-export type ServerApi = typeof serverApi;
+type SiteOnly = 'connectInfo' | 'connectLook' | 'connectApprove' | 'connectDeny' | 'connectRemove' | 'account' | 'signOutEverywhere' | 'deleteAccount';
+export type ServerApi = Omit<typeof serverApi, SiteOnly>;
 
 /** The self-hosted app talks to its server; the claude.ai artifact answers in the page. */
-export const api: ServerApi = __ARTIFACT__ ? localApi : serverApi;
+export const api = (__ARTIFACT__ ? localApi : serverApi) as typeof serverApi;
 
 export function timeAgo(ts: number): string {
   const s = Math.round((Date.now() - ts) / 1000);

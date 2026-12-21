@@ -3,7 +3,7 @@
 
 import { exportPlace } from '../shared/rbxlx';
 import { robloxAccessToken } from './auth';
-import { getProject, updateMeta } from './storage';
+import type { Store } from './storage';
 
 export async function lookupUniverse(placeId: string): Promise<string> {
   const res = await fetch(`https://apis.roblox.com/universes/v1/places/${encodeURIComponent(placeId)}/universe`);
@@ -13,13 +13,13 @@ export async function lookupUniverse(placeId: string): Promise<string> {
   return String(data.universeId);
 }
 
-export async function publishProject(projectId: string, opts: { placeId: string; universeId?: string; versionType?: 'Published' | 'Saved' }) {
-  const project = getProject(projectId);
+export async function publishProject(store: Store, projectId: string, opts: { placeId: string; universeId?: string; versionType?: 'Published' | 'Saved' }) {
+  const project = store.getProject(projectId);
   if (!project) throw new Error('Project not found');
   const placeId = opts.placeId.replace(/\D/g, '');
   if (!placeId) throw new Error('Enter the Place ID (the number in your game\'s URL).');
   const universeId = (opts.universeId || '').replace(/\D/g, '') || (await lookupUniverse(placeId));
-  const token = await robloxAccessToken();
+  const token = await robloxAccessToken(store);
   const xml = exportPlace(project.doc);
   const versionType = opts.versionType ?? 'Published';
   const res = await fetch(`https://apis.roblox.com/universes/v1/${universeId}/places/${placeId}/versions?versionType=${versionType}`, {
@@ -41,6 +41,6 @@ export async function publishProject(projectId: string, opts: { placeId: string;
     throw new Error(`Roblox rejected the upload (${res.status}): ${msg}`);
   }
   const data = JSON.parse(body) as { versionNumber?: number };
-  updateMeta(projectId, { publish: { universeId, placeId, lastVersion: data.versionNumber, lastPublishedAt: Date.now() } });
+  store.updateMeta(projectId, { publish: { universeId, placeId, lastVersion: data.versionNumber, lastPublishedAt: Date.now() } });
   return { universeId, placeId, versionNumber: data.versionNumber };
 }

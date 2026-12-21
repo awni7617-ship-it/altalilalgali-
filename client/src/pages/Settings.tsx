@@ -19,23 +19,26 @@ import {
 } from '@shared/skills';
 import { normalizeSpeed, SPEEDS } from '@shared/livebuild';
 import { exportPlace } from '@shared/rbxlx';
-import { api, type AuthStatus } from '../api';
+import { api, type AccountInfo, type AuthStatus } from '../api';
 import { AppHeader } from '../components/AppHeader';
 import { askConfirm } from '../components/Dialogs';
 import { Markdown } from '../components/Markdown';
 import { Modal } from '../components/Modal';
 import { fileBase, saveFile } from '../lib/files';
 import { loadSettings, saveSettings, useSettings } from '../lib/settings';
+import { isSite } from '../lib/site';
 import { storageKind, store } from '../local/store';
 import { Glyph, type GlyphName } from '../studio/icons';
 
-type Tab = 'skills' | 'claude' | 'storage' | 'about';
+type Tab = 'skills' | 'claude' | 'storage' | 'account' | 'about';
 const TABS: { id: Tab; label: string; icon: GlyphName; desc: string }[] = [
   { id: 'skills', label: 'Skills', icon: 'book', desc: 'Expert guides Claude follows' },
   { id: 'claude', label: 'Claude', icon: 'sparkle', desc: 'Model, effort and snapshots' },
   { id: 'storage', label: 'Storage & backup', icon: 'download', desc: 'Where games live, downloads' },
   { id: 'about', label: 'About', icon: 'light', desc: 'How Zest Studio works' },
 ];
+
+const ACCOUNT_TAB: (typeof TABS)[number] = { id: 'account', label: 'Account', icon: 'user', desc: 'Sign out, delete your account' };
 
 const CAT_ICON: Record<SkillCat, string> = {
   models: '🧱',
@@ -54,6 +57,13 @@ export function SettingsPage({ auth, path, navigate }: { auth: AuthStatus; path:
   const error = useSettings((s) => s.error);
   const saving = useSettings((s) => s.saving);
 
+  // On a phone the tabs are a strip that scrolls: keep the open one in view.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // (Newer browsers return a promise here: it must not become the effect's cleanup.)
+    void nav.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [tab]);
+
   useEffect(() => {
     document.title = 'Settings · Zest Studio';
     void loadSettings(true).catch(() => undefined);
@@ -66,8 +76,8 @@ export function SettingsPage({ auth, path, navigate }: { auth: AuthStatus; path:
         {!__ARTIFACT__ && auth.user && <span className="muted small">{auth.user.displayName}</span>}
       </AppHeader>
       <div className="settings">
-        <nav className="settings-nav">
-          {TABS.map((t) => (
+        <nav className="settings-nav" ref={nav}>
+          {(isSite() ? [...TABS.slice(0, 3), ACCOUNT_TAB, ...TABS.slice(3)] : TABS).map((t) => (
             <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => navigate(t.id === 'skills' ? '/settings' : `/settings/${t.id}`)}>
               <Glyph name={t.icon} size={17} />
               <span>
@@ -85,6 +95,8 @@ export function SettingsPage({ auth, path, navigate }: { auth: AuthStatus; path:
             <ClaudeSection />
           ) : tab === 'storage' ? (
             <StorageSection />
+          ) : tab === 'account' && isSite() ? (
+            <AccountSection />
           ) : tab === 'about' ? (
             <AboutSection />
           ) : (
@@ -581,7 +593,10 @@ function ClaudeSection() {
           <p>
             {__ARTIFACT__
               ? 'Claude runs on your own claude.ai plan through this page. No API key is used.'
-              : 'Claude runs through the Claude Code app signed in on this computer, on your Claude Pro or Max plan. No API key is used.'}
+              : isSite()
+                ? 'Claude runs in Claude Code on the computer you linked, on your own Claude plan. No API key is needed.'
+                : 'Claude runs through the Claude Code app signed in on this computer, on your Claude Pro or Max plan. No API key is used.'}{' '}
+            {isSite() && <a href="/connect">Your linked computers</a>}
           </p>
         </div>
       </div>
@@ -764,7 +779,9 @@ function StorageSection() {
                   : kind === 'memory'
                     ? 'This view can’t store anything: games last until you close the page. Download your work.'
                     : 'Checking where your games are saved…'
-              : 'Your games are saved on this computer, in the data folder of Zest Studio. Copy that folder to back everything up.'}
+              : isSite()
+                ? 'Your games are saved to your account on this website. Only you can open them, on any device where you sign in. Download the ones you care about.'
+                : 'Your games are saved on this computer, in the data folder of Zest Studio. Copy that folder to back everything up.'}
           </p>
         </div>
       </div>
@@ -809,6 +826,72 @@ function StorageSection() {
 }
 
 // ---- about ----------------------------------------------------------------------------------------
+
+// ---- account (website only) -----------------------------------------------------------------
+
+const mb = (n: number) => (n < 1024 * 1024 ? 'under 1 MB' : `${Math.round(n / 1024 / 1024)} MB`);
+
+function AccountSection() {
+  const [me, setMe] = useState<AccountInfo | null>(null);
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => void api.account().then(setMe, (e) => setErr((e as Error).message)), []);
+  const leave = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setErr('');
+    try {
+      await f();
+      location.href = '/';
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="set-section">
+      <div className="set-intro">
+        <div>
+          <h1>Account</h1>
+          <p>{me ? `Signed in as ${me.displayName} (@${me.username}). ${me.games} of ${me.maxGames} games, using ${mb(me.usedBytes)} of ${mb(me.maxBytes)}.` : 'Loading…'}</p>
+        </div>
+      </div>
+      {err && <div className="notice err">{err}</div>}
+      <div className="set-card">
+        <div className="set-row">
+          <div className="set-label">
+            <b>Sign out</b>
+            <small>On this device only. Your games stay in your account.</small>
+          </div>
+          <button className="btn" disabled={busy} onClick={() => void leave(() => api.logout())}>
+            Sign out
+          </button>
+        </div>
+        <div className="set-row">
+          <div className="set-label">
+            <b>Sign out everywhere</b>
+            <small>Ends every session, for example if you used a shared phone or computer.</small>
+          </div>
+          <button className="btn" disabled={busy} onClick={() => void leave(() => api.signOutEverywhere())}>
+            Sign out everywhere
+          </button>
+        </div>
+      </div>
+      <div className="set-card danger-card">
+        <h3>Delete account</h3>
+        <p className="muted">
+          Erases your games, chats, thumbnails, settings and linked computers from this website. It can’t be undone. Download your games first (Storage &amp; backup).
+        </p>
+        <div className="set-row">
+          <input className="wide-input" value={typed} placeholder={me ? `Type ${me.username} to confirm` : ''} aria-label="Your Roblox username" autoComplete="off" autoCapitalize="none" onChange={(e) => setTyped(e.target.value)} />
+          <button className="btn danger" disabled={busy || !me || typed.trim().replace(/^@/, '').toLowerCase() !== me.username.toLowerCase()} onClick={() => void leave(() => api.deleteAccount(typed))}>
+            Delete my account
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function AboutSection() {
   return (

@@ -1,0 +1,31 @@
+# Runs Zest as a public website on Render (https://render.com): New > Blueprint > pick this repository.
+# Step by step, with everything it asks for: docs/WEBSITE.md
+services:
+  - type: web
+    name: zest-studio
+    runtime: node
+    plan: starter # a disk needs a paid plan
+    buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    disk:
+      name: zest-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: ZEST_SITE
+        value: "1"
+      - key: DATA_DIR
+        value: /var/data
+      # From your Roblox OAuth app. Render asks for these; they are never stored in this file.
+      - key: ROBLOX_CLIENT_ID
+        sync: false
+      - key: ROBLOX_CLIENT_SECRET
+        sync: false
+      # How people reach you (an email or a link), shown on the privacy and terms pages.
+      - key: ZEST_CONTACT
+        sync: false

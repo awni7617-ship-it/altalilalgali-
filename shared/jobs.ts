@@ -6,14 +6,15 @@ import { describeTool } from './agents';
 import type { ChatMessage, Doc } from './types';
 
 export type JobState = 'running' | 'paused' | 'done' | 'failed' | 'stopped';
-/** Why a build paused: you left the page, the app on your computer restarted, or you opened another game. */
-export type PauseReason = 'away' | 'restart' | 'switched';
+/** Why a build paused: you left the page, the app restarted, you opened another game, or the computer running Claude went offline. */
+export type PauseReason = 'away' | 'restart' | 'switched' | 'offline';
 
 /** What the chat says when a build pauses. */
 export const PAUSED_TEXT: Record<PauseReason, string> = {
   away: '_(Paused: the page went to sleep. It picks up where it stopped when you’re back.)_',
-  restart: '_(Paused: Zest restarted on your computer. Tap Keep building to finish.)_',
+  restart: '_(Paused: Zest restarted. Tap Keep building to finish.)_',
   switched: '_(Paused: you opened another game. It picks up when you come back to this one.)_',
+  offline: '_(Paused: the computer running Claude went offline. Once it’s back, tap Keep building to finish.)_',
 };
 
 export interface BuildJob {
@@ -66,7 +67,7 @@ export function normalizeJobs(v: unknown, now = Date.now()): Jobs {
       endedAt: Number(j.endedAt) || undefined,
       steps: Math.max(0, Number(j.steps) || 0),
       summary: typeof j.summary === 'string' ? j.summary.slice(0, 400) : undefined,
-      why: j.why === 'away' || j.why === 'restart' || j.why === 'switched' ? j.why : undefined,
+      why: j.why === 'away' || j.why === 'restart' || j.why === 'switched' || j.why === 'offline' ? j.why : undefined,
       resumes: Math.max(0, Number(j.resumes) || 0),
       mode: j.mode === 'play' || j.mode === 'studio' ? j.mode : undefined,
       model: typeof j.model === 'string' ? j.model.slice(0, 100) : undefined,

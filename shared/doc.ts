@@ -87,8 +87,7 @@ export function pathOf(doc: Doc, id: string): string {
  */
 export function resolveRef(doc: Doc, ref: string | null | undefined): Inst | undefined {
   if (!ref) return undefined;
-  const direct = doc.inst[ref];
-  if (direct) return direct;
+  if (Object.hasOwn(doc.inst, ref)) return doc.inst[ref];
   let path = ref.trim();
   if (path === 'game' || path === 'Game') return doc.inst[doc.root];
   path = path.replace(/^game[./:]/i, '').replace(/^workspace\b/, 'Workspace');
@@ -276,7 +275,7 @@ export class Tx {
   }
 
   get(id: string): Inst {
-    const i = this.doc.inst[id];
+    const i = Object.hasOwn(this.doc.inst, id) ? this.doc.inst[id] : undefined;
     if (!i) throw new Error(`Instance ${id} not found`);
     return i;
   }

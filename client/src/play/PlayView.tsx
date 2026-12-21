@@ -27,6 +27,7 @@ import { EMOTES } from './avatar';
 import type { ClipName } from './rig';
 import { tagName } from '@shared/avatar';
 import { useAvatar } from '../lib/avatar';
+import { isSite } from '../lib/site';
 import { YouPic } from '../components/YouPic';
 import './play.css';
 
@@ -654,6 +655,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   const error = usePlayChat((s) => s.error);
   const limited = usePlayChat((s) => s.limited);
   const claude = usePlayChat((s) => s.status);
+  const note = usePlayChat((s) => s.note);
   const messages = usePlayChat((s) => s.messages);
   const queue = usePlayChat((s) => s.queue);
   const settings = useSettings((s) => s.settings);
@@ -837,12 +839,17 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
             </button>
           </div>
         )}
-        {!ready && claude && (
+        {note && running && (
+          <div className="toast warn" role="status">
+            <span className="toast-text">{note}</span>
+          </div>
+        )}
+        {!ready && claude && !(note && running) && (
           <div className="toast warn">
             <span className="toast-text">{__ARTIFACT__ ? 'Claude isn’t available in this view. Open it on claude.ai while signed in.' : claude.message || 'Connect Claude Code to start building.'}</span>
             {!__ARTIFACT__ && (
-              <a className="toast-btn" href="/settings/claude">
-                Set up
+              <a className="toast-btn" href={isSite() ? '/connect' : '/settings/claude'}>
+                {isSite() ? 'Connect' : 'Set up'}
               </a>
             )}
           </div>

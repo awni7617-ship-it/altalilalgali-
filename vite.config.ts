@@ -21,6 +21,8 @@ export default defineConfig(({ mode }) => {
   return {
     root: path.resolve(import.meta.dirname, 'client'),
     base: artifact ? './' : '/',
+    // Pictures for the website's front page; the artifact has no use for them.
+    publicDir: artifact ? false : 'public',
     plugins: [react(), base64Files],
     define: { __ARTIFACT__: JSON.stringify(artifact) },
     resolve: {

@@ -1,50 +1,38 @@
-// Runs Claude through the Claude Code CLI that is installed and signed in on this computer
-// (your Claude Pro/Max subscription — no API key). Each chat turn spawns `claude -p` with
-// this app's MCP tools and streams the result to the browser.
+// Talks to Claude for a game: builds the message, follows Claude's answer as it streams, and keeps
+// the chat, the progress and the build records. Claude itself always runs in Claude Code on
+// somebody's own computer with their own plan (no API key here): on a personal studio that is this
+// computer, on a website it is the computer each person linked with zest-connect (see bridge.ts).
 
-import { execFile, spawn as spawnPlain } from 'node:child_process';
 import crypto from 'node:crypto';
-import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-// cross-spawn handles Windows .cmd shims and argument quoting.
-import { spawn } from 'cross-spawn';
 import { newId } from '../shared/doc';
 import type { ChatMessage, ChatPart } from '../shared/types';
-import { CLAUDE, DATA_DIR, INTERNAL_MCP_TOKEN, KEEP_AWAKE, PORT, ROOT_DIR } from './config';
+import { computerStatus, startOnComputer } from './bridge';
+import { EFFORTS, findClaude, keepAwake, startClaude, type ClaudeStatus, type RunHandle, type RunHooks, type RunSpec } from './claudecode';
+import { CLAUDE, DATA_DIR, KEEP_AWAKE, LIMITS, PORT, ROOT_DIR, SITE } from './config';
 import { attachedSkillsText, normalizeSkillPrefs, pickSkills, skillCatalog } from '../shared/skills';
 import { PLAY_REPLY_STYLE } from '../shared/agents';
 import { treeText } from '../shared/aitools';
 import { normalizeSpeed } from '../shared/livebuild';
-import { continuation, doneSteps, JOBS_KEY, normalizeJobs, originalPrompt, shortSummary, type BuildJob, type Jobs } from '../shared/jobs';
+import { continuation, doneSteps, originalPrompt, PAUSED_TEXT, shortSummary } from '../shared/jobs';
 import { SYSTEM_PROMPT } from './prompt';
 import { broadcast } from './realtime';
-import { getAIHistory, getChat, getProject, getSettings, kvGet, kvPut, saveChat } from './storage';
+import type { Store } from './storage';
+
+export { EFFORTS };
 
 export const MODELS = [
   { id: 'opus', label: 'Claude Opus', hint: 'Smartest. Best for big builds & tricky scripts. Uses limits fastest.' },
   { id: 'sonnet', label: 'Claude Sonnet', hint: 'Great balance of speed and quality. Recommended.' },
   { id: 'haiku', label: 'Claude Haiku', hint: 'Fastest and lightest on your limits. Good for small edits.' },
 ];
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 function candidateBins(): string[] {
   const exe = process.platform === 'win32' ? 'claude.cmd' : 'claude';
   const list = [CLAUDE.bin, path.join(ROOT_DIR, 'node_modules', '.bin', exe)].filter(Boolean);
   list.push('claude');
   return list;
-}
-
-let resolvedBin: string | undefined;
-
-function runQuick(bin: string, args: string[], timeout = 20000): Promise<{ ok: boolean; out: string }> {
-  return new Promise((resolve) => {
-    const env = cleanEnv();
-    const child = execFile(bin, args, { timeout, env, shell: process.platform === 'win32', windowsHide: true }, (err, stdout, stderr) => {
-      resolve({ ok: !err, out: (stdout || stderr || (err ? err.message : '')).toString() });
-    });
-    child.stdin?.end();
-  });
 }
 
 function cleanEnv(): NodeJS.ProcessEnv {
@@ -56,79 +44,58 @@ function cleanEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-export interface ClaudeStatus {
-  installed: boolean;
-  version?: string;
-  bin?: string;
-  loggedIn?: boolean;
-  authMethod?: string;
-  message?: string;
-}
+/** What the page hears: on a website also whether a computer is linked and which one. */
+export type ClaudeState = ClaudeStatus & { connect?: 'none' | 'offline' | 'no-claude' | 'signed-out' | 'ready'; device?: string };
 
 let statusCache: { at: number; value: ClaudeStatus } | undefined;
 
-export async function claudeStatus(force = false): Promise<ClaudeStatus> {
+export async function claudeStatus(store: Store | undefined, force = false): Promise<ClaudeState> {
+  if (SITE) return store ? computerStatus(store, force) : { installed: false };
   if (!force && statusCache && Date.now() - statusCache.at < 30000) return statusCache.value;
-  let value: ClaudeStatus = { installed: false, message: 'Claude Code is not installed. Run: npm install -g @anthropic-ai/claude-code' };
-  for (const bin of candidateBins()) {
-    if (bin.includes(path.sep) && !fs.existsSync(bin)) continue;
-    const v = await runQuick(bin, ['--version'], 15000);
-    if (!v.ok || !/\d+\.\d+/.test(v.out)) continue;
-    resolvedBin = bin;
-    value = { installed: true, version: v.out.trim().split('\n')[0], bin };
-    const auth = await runQuick(bin, ['auth', 'status', '--json'], 15000);
-    try {
-      const j = JSON.parse(auth.out) as { loggedIn?: boolean; authMethod?: string };
-      value.loggedIn = !!j.loggedIn;
-      value.authMethod = j.authMethod;
-      if (j.authMethod === 'api_key' || j.authMethod === 'apiKey') value.message = 'Claude Code is using an API key. Run "claude auth login" and pick your Claude subscription to use Pro instead.';
-    } catch {
-      value.loggedIn = process.env.CLAUDE_CODE_OAUTH_TOKEN ? true : undefined;
-    }
-    if (value.loggedIn === false) value.message = 'Claude Code is installed but not signed in. Run "claude auth login" in a terminal and choose your Claude account.';
-    break;
-  }
+  const value = await findClaude(candidateBins(), cleanEnv());
+  if (value.authMethod === 'api_key' || value.authMethod === 'apiKey') value.message = 'Claude Code is using an API key. Run "claude auth login" and pick your Claude subscription to use Pro instead.';
   statusCache = { at: Date.now(), value };
   return value;
 }
+
+const WORKSPACE = path.join(DATA_DIR, 'claude-workspace');
+
+/** Start Claude Code: here, or on the person's own computer. */
+async function launch(store: Store, spec: RunSpec, hooks: RunHooks, o: { mcpToken?: string; label: string; device?: string }): Promise<{ handle: RunHandle; device?: string }> {
+  if (SITE) return startOnComputer(store, spec, hooks, o);
+  const status = await claudeStatus(store);
+  if (!status.installed || !status.bin) throw new Error(status.message || 'Claude Code is not installed.');
+  const mcpServers = o.mcpToken ? { studio: { type: 'http', url: `http://127.0.0.1:${PORT}/mcp/${o.mcpToken}` } } : {};
+  const handle = startClaude(status.bin, spec, { workspace: WORKSPACE, env: cleanEnv(), mcpConfig: JSON.stringify({ mcpServers }) }, hooks);
+  if (KEEP_AWAKE && spec.build) keepAwake(handle.pid);
+  return { handle };
+}
+
+// Each build gets its own key to the game tools: good for that one game, until the build ends.
+const runTokens = new Map<string, { store: Store; projectId: string; runId: string }>();
+export const runAccess = (token: string) => runTokens.get(token);
 
 // ---------------------------------------------------------------------------------------
 
 interface Run {
   id: string;
   projectId: string;
-  child: ChildProcess;
+  store: Store;
+  handle?: RunHandle;
   message: ChatMessage;
   stopped: boolean;
+  /** Ends the run from here when Claude can't be reached to say so itself. */
+  giveUp?: () => void;
 }
 
 const runs = new Map<string, Run>(); // by projectId
 
 export const isRunning = (projectId: string) => runs.has(projectId);
-
-/** Write the system prompt where the CLI can read it (one file per distinct prompt). */
-function systemPromptFile(dir: string, prompt: string): string {
-  fs.mkdirSync(dir, { recursive: true });
-  const name = `system-${crypto.createHash('sha1').update(prompt).digest('hex').slice(0, 12)}.md`;
-  const file = path.join(dir, name);
-  if (!fs.existsSync(file)) {
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, prompt);
-    fs.renameSync(tmp, file);
-    // Old prompts (settings changed since) are no longer needed once their runs have started.
-    for (const f of fs.readdirSync(dir)) {
-      if (!/^system-[0-9a-f]{12}\.md$/.test(f) || f === name) continue;
-      try {
-        if (Date.now() - fs.statSync(path.join(dir, f)).mtimeMs > 10 * 60_000) fs.rmSync(path.join(dir, f), { force: true });
-      } catch {
-        /* another run removed it */
-      }
-    }
-  }
-  return file;
-}
+const runsOf = (store: Store) => [...runs.values()].filter((r) => r.store === store).length;
+export const isUserBusy = (uid: string) => [...runs.values()].some((r) => r.store.uid === uid);
 
 export interface RunOptions {
+  store: Store;
   projectId: string;
   prompt: string;
   model?: string;
@@ -149,59 +116,8 @@ export interface RunOptions {
 
 // ---- builds that carry on while you're away --------------------------------------------------
 // Runs live here, not in the browser: close the page or lock your phone and Claude keeps going.
-// Each game's latest build is written down (kv "jobs") so the home screen can show it when you
+// Each game's latest build is written down (Store.writeJob) so the home screen can show it when you
 // come back, and one that was cut off by a restart can be continued.
-
-export function readJobs(): Jobs {
-  return normalizeJobs(kvGet(JOBS_KEY));
-}
-
-function writeJob(projectId: string, change: Partial<BuildJob>) {
-  const jobs = readJobs();
-  const prev = jobs[projectId];
-  jobs[projectId] = { ...(prev ?? { projectId, name: 'Game', prompt: '', state: 'running', startedAt: Date.now(), steps: 0 }), ...change, projectId, updatedAt: Date.now() } as BuildJob;
-  kvPut(JOBS_KEY, jobs);
-}
-
-export function forgetJob(projectId: string) {
-  const jobs = readJobs();
-  if (!jobs[projectId]) return;
-  delete jobs[projectId];
-  kvPut(JOBS_KEY, jobs);
-}
-
-/** At startup: builds that were running when the app stopped can't carry on by themselves. */
-export function recoverJobs() {
-  const jobs = readJobs();
-  let changed = false;
-  for (const j of Object.values(jobs)) {
-    if (j.state !== 'running') continue;
-    j.state = 'paused';
-    j.why = 'restart';
-    j.updatedAt = Date.now();
-    changed = true;
-  }
-  if (changed) kvPut(JOBS_KEY, jobs);
-}
-
-/** Keep this computer from going to sleep while Claude builds (the helper ends with the run). */
-function keepAwake(pid: number | undefined) {
-  if (!KEEP_AWAKE || !pid) return;
-  try {
-    let helper: ChildProcess;
-    if (process.platform === 'darwin') helper = spawnPlain('caffeinate', ['-i', '-w', String(pid)], { stdio: 'ignore' });
-    else if (process.platform === 'win32') {
-      const ps =
-        `$t=Add-Type -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);' -Name Awake -Namespace Zest -PassThru;` +
-        `[void]$t::SetThreadExecutionState([uint32]2147483649); Wait-Process -Id ${pid} -ErrorAction SilentlyContinue`;
-      helper = spawnPlain('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'ignore', windowsHide: true });
-    } else helper = spawnPlain('systemd-inhibit', ['--what=idle:sleep', '--who=Zest Studio', '--why=Claude is building your game', 'tail', `--pid=${pid}`, '-f', '/dev/null'], { stdio: 'ignore' });
-    helper.on('error', () => undefined);
-    helper.unref();
-  } catch {
-    /* staying awake is a nicety */
-  }
-}
 
 interface Queued {
   id: string;
@@ -250,13 +166,16 @@ function runNext(projectId: string) {
 
 export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   if (runs.has(opts.projectId)) throw new Error('Claude is already working on this game. Wait or press Stop.');
-  const project = getProject(opts.projectId);
+  const { store } = opts;
+  const project = store.getProject(opts.projectId);
   if (!project) throw new Error('Project not found');
-  const status = await claudeStatus();
-  if (!status.installed || !resolvedBin) throw new Error(status.message || 'Claude Code is not installed.');
+  const status = await claudeStatus(store);
+  if (!status.installed) throw new Error(status.message || 'Claude Code is not installed.');
+  if (runs.has(opts.projectId)) throw new Error('Claude is already working on this game. Wait or press Stop.');
+  if (runsOf(store) >= LIMITS.runs) throw new Error(`${LIMITS.runs} games are already building. Wait for one to finish.`);
 
-  const chat = getChat(opts.projectId);
-  const job = readJobs()[opts.projectId];
+  const chat = store.getChat(opts.projectId);
+  const job = store.readJobs()[opts.projectId];
   let resumes = 0;
   if (opts.resume) {
     // Finish the build that was cut off: the same request, with what was already done.
@@ -268,8 +187,8 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
     opts = { ...opts, prompt: c.prompt, context: [c.context, opts.context].filter(Boolean).join('\n\n'), mode: opts.mode ?? job?.mode };
     resumes = (job?.resumes ?? 0) + 1;
   }
-  const settings = getSettings();
-  const model = (opts.model || settings.model || CLAUDE.defaultModel).trim();
+  const settings = store.getSettings();
+  const model = cleanModel(opts.model || settings.model);
   const speed = normalizeSpeed(settings.speed);
   // Fast: Claude thinks briefly before each step, unless you picked an effort yourself.
   const effort = opts.effort || settings.effort || (speed === 'fast' ? 'low' : '');
@@ -294,11 +213,11 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   };
   chat.messages.push(userMsg, assistant);
   chat.model = model;
-  saveChat(opts.projectId);
+  store.saveChat(opts.projectId);
   broadcast(opts.projectId, { t: 'ai', ev: { kind: 'start', runId, user: userMsg, assistant } });
   const startedAt = Date.now();
   let steps = 0;
-  writeJob(opts.projectId, {
+  store.writeJob(opts.projectId, {
     name: project.meta.name,
     prompt: originalPrompt(opts.prompt).slice(0, 2000),
     state: 'running',
@@ -312,41 +231,10 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
     model,
   });
 
-  const mcpUrl = `http://127.0.0.1:${PORT}/mcp/${INTERNAL_MCP_TOKEN}?project=${encodeURIComponent(opts.projectId)}&run=${runId}`;
-  const workspace = path.join(DATA_DIR, 'claude-workspace');
-  const args = [
-    '-p',
-    '--input-format', 'stream-json',
-    '--output-format', 'stream-json',
-    '--verbose',
-    '--include-partial-messages',
-    '--model', model,
-    '--tools', '',
-    '--setting-sources', '',
-    '--strict-mcp-config',
-    '--mcp-config', JSON.stringify({ mcpServers: { studio: { type: 'http', url: mcpUrl } } }),
-    '--allowedTools', 'mcp__studio',
-    // From a file: the prompt is far longer than a Windows command line allows.
-    '--system-prompt-file', systemPromptFile(workspace, [SYSTEM_PROMPT, skillCatalog(skillPrefs)].filter(Boolean).join('\n\n')),
-  ];
-  if (effort && EFFORTS.includes(effort)) args.push('--effort', effort);
-  if (resume) args.push('--resume', resume);
-
-  let child: ChildProcess;
-  try {
-    child = spawn(resolvedBin, args, { cwd: workspace, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  } catch (e) {
-    const msg = (e as Error).message;
-    assistant.parts!.push({ type: 'text', text: friendlyError(`Could not start Claude Code: ${msg}`) });
-    assistant.stats = { error: msg };
-    saveChat(opts.projectId);
-    writeJob(opts.projectId, { state: 'failed', endedAt: Date.now(), summary: shortSummary(assistant) });
-    broadcast(opts.projectId, { t: 'ai', ev: { runId, kind: 'done', message: assistant } });
-    return { runId };
-  }
-  const run: Run = { id: runId, projectId: opts.projectId, child, message: assistant, stopped: false };
+  const run: Run = { id: runId, projectId: opts.projectId, store, message: assistant, stopped: false };
   runs.set(opts.projectId, run);
-  keepAwake(child.pid);
+  const mcpToken = 'run-' + crypto.randomBytes(24).toString('hex');
+  runTokens.set(mcpToken, { store, projectId: opts.projectId, runId });
 
   // Build the user turn (text + optional viewport image + selection context).
   let promptText = opts.prompt;
@@ -364,22 +252,18 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: opts.image } });
     content.push({ type: 'text', text: '(Attached: a screenshot of the editor viewport right now.)' });
   }
-  child.stdin!.on('error', () => {});
-  child.stdin!.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
 
   const emit = (ev: Record<string, unknown>) => broadcast(opts.projectId, { t: 'ai', ev: { runId, ...ev } });
   const parts = assistant.parts!;
   const toolIndex = new Map<string, ChatPart & { type: 'tool' }>();
-  let stderr = '';
-  let buf = '';
   let resultSeen = false;
   let lastSave = 0;
 
   const saveSoon = () => {
     if (Date.now() - lastSave > 1500) {
       lastSave = Date.now();
-      saveChat(opts.projectId);
-      writeJob(opts.projectId, { steps });
+      store.saveChat(opts.projectId);
+      store.writeJob(opts.projectId, { steps });
     }
   };
 
@@ -449,7 +333,7 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
         break;
       }
       case 'rate_limit_event':
-        noteUsage(m.rate_limit_info);
+        noteUsage(store, m.rate_limit_info);
         emit({ kind: 'limits', info: m.rate_limit_info });
         break;
       case 'result':
@@ -466,49 +350,54 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
     }
   };
 
-  child.stdout!.setEncoding('utf8');
-  child.stdout!.on('data', (chunk: string) => {
-    buf += chunk;
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (line) handle(line);
-    }
-  });
-  child.stderr!.setEncoding('utf8');
-  child.stderr!.on('data', (c: string) => {
-    stderr = (stderr + c).slice(-4000);
-  });
-
-  const finish = (code: number | null, err?: Error) => {
-    if (!runs.has(opts.projectId) || runs.get(opts.projectId) !== run) return;
+  const finish: RunHooks['end'] = ({ code, stderr, error, lost }) => {
+    runTokens.delete(mcpToken);
+    if (runs.get(opts.projectId) !== run) return;
     runs.delete(opts.projectId);
-    if (buf.trim()) handle(buf.trim());
+    // The computer went away before Claude's answer was complete: a build to pick up, not a failure.
+    const paused = !!lost && !run.stopped && !resultSeen;
     if (run.stopped) parts.push({ type: 'text', text: '_(stopped)_' });
+    else if (paused) {
+      parts.push({ type: 'text', text: PAUSED_TEXT.offline });
+      assistant.stats = { ...(assistant.stats ?? {}), paused: true };
+    }
     else if (!resultSeen) {
-      const msg = err?.message || stderr.trim() || `Claude Code exited with code ${code}`;
+      const msg = error || stderr || `Claude Code exited with code ${code}`;
       // A stale session id (e.g. Claude Code data was cleared) — forget it so the next turn starts fresh.
       if (/session|resume|conversation/i.test(msg)) chat.sessionId = undefined;
       parts.push({ type: 'text', text: friendlyError(msg) });
       assistant.stats = { ...(assistant.stats ?? {}), error: msg.slice(0, 500) };
     }
-    saveChat(opts.projectId);
+    store.saveChat(opts.projectId);
     const failed = !!assistant.stats?.error && !run.stopped;
-    countRun(!failed && !run.stopped);
-    writeJob(opts.projectId, { state: run.stopped ? 'stopped' : failed ? 'failed' : 'done', steps, endedAt: Date.now(), summary: shortSummary(assistant) });
-    emit({ kind: 'done', message: assistant, undoable: !!getAIHistory(opts.projectId)[runId] });
+    countRun(store, !failed && !run.stopped && !paused);
+    store.writeJob(opts.projectId, { state: run.stopped ? 'stopped' : paused ? 'paused' : failed ? 'failed' : 'done', why: paused ? 'offline' : undefined, steps, endedAt: Date.now(), summary: shortSummary(assistant) });
+    emit({ kind: 'done', message: assistant, undoable: !!store.getAIHistory(opts.projectId)[runId] });
     // Next in line (a stop or a failure clears the line: the next ones would likely go wrong too).
-    if (run.stopped || failed) {
+    if (run.stopped || failed || paused) {
       if (queues.get(opts.projectId)?.length) {
         queues.delete(opts.projectId);
         emitQueue(opts.projectId);
       }
     } else if (queues.get(opts.projectId)?.length) setTimeout(() => runNext(opts.projectId), 800);
   };
-  child.on('error', (e) => finish(null, e));
-  child.on('close', (code) => finish(code));
+  run.giveUp = () => finish({ code: null, stderr: '' });
 
+  const system = [SYSTEM_PROMPT, skillCatalog(skillPrefs)].filter(Boolean).join('\n\n');
+  const spec: RunSpec = { id: runId, model, effort: EFFORTS.includes(effort) ? effort : undefined, resume, system, content, build: true };
+  try {
+    const started = await launch(
+      store,
+      spec,
+      { line: handle, end: finish, notice: (text) => emit({ kind: 'notice', text }) },
+      { mcpToken, label: originalPrompt(opts.prompt), device: chat.sessionDevice },
+    );
+    run.handle = started.handle;
+    if (started.device) chat.sessionDevice = started.device;
+    if (run.stopped) started.handle.stop();
+  } catch (e) {
+    finish({ code: null, stderr: '', error: `Could not start Claude Code: ${(e as Error).message}` });
+  }
   return { runId };
 }
 
@@ -523,15 +412,40 @@ export function stopRun(projectId: string): boolean {
   const run = runs.get(projectId);
   if (!run) return false;
   run.stopped = true;
-  run.child.kill('SIGINT');
+  run.handle?.stop();
   setTimeout(() => {
-    if (runs.get(projectId) === run) run.child.kill('SIGKILL');
+    if (runs.get(projectId) !== run) return;
+    run.handle?.stop(true);
+    setTimeout(() => run.giveUp?.(), 1500);
   }, 4000);
   return true;
 }
 
 export function stopAll() {
   for (const id of runs.keys()) stopRun(id);
+}
+
+/** Before the server stops: keep what the builds in progress have written so far. */
+export function saveRuns() {
+  for (const r of runs.values()) r.store.saveChat(r.projectId);
+}
+
+/** An account is being deleted: end everything it has running. */
+export function dropUser(store: Store) {
+  for (const r of [...runs.values()]) {
+    if (r.store !== store) continue;
+    queues.delete(r.projectId);
+    r.stopped = true;
+    r.handle?.stop(true);
+    r.giveUp?.();
+  }
+}
+
+/** A model alias or id, and nothing that could be read as another argument. */
+function cleanModel(v: unknown): string {
+  const m = String(v || CLAUDE.defaultModel).trim();
+  if (!/^[A-Za-z0-9][\w.:@/[\]-]{0,99}$/.test(m)) throw new Error('That model name doesn’t look right. Pick another model in Settings.');
+  return m;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -546,30 +460,16 @@ export interface OnceOptions {
   timeoutMs?: number;
 }
 
-let onceRunning = 0;
+const onceRunning = new Map<string, number>();
 
-export async function askOnce(opts: OnceOptions): Promise<{ text: string; model: string }> {
-  const status = await claudeStatus();
-  if (!status.installed || !resolvedBin) throw new Error(status.message || 'Claude Code is not installed.');
-  if (onceRunning >= 2) throw new Error('Claude is already designing — wait a moment.');
-  const settings = getSettings();
-  const model = (opts.model || settings.model || CLAUDE.defaultModel).trim();
-  const workspace = path.join(DATA_DIR, 'claude-workspace');
-  const args = [
-    '-p',
-    '--input-format', 'stream-json',
-    '--output-format', 'stream-json',
-    '--verbose',
-    '--model', model,
-    '--tools', '',
-    '--setting-sources', '',
-    '--strict-mcp-config',
-    '--mcp-config', JSON.stringify({ mcpServers: {} }),
-    '--no-session-persistence',
-    '--system-prompt-file', systemPromptFile(workspace, opts.system || 'You are a helpful design assistant. Answer exactly in the format asked.'),
-  ];
+export async function askOnce(store: Store, opts: OnceOptions): Promise<{ text: string; model: string }> {
+  const status = await claudeStatus(store);
+  if (!status.installed) throw new Error(status.message || 'Claude Code is not installed.');
+  const busy = onceRunning.get(store.uid) ?? 0;
+  if (busy >= 2) throw new Error('Claude is already designing. Wait a moment.');
+  const settings = store.getSettings();
+  const model = cleanModel(opts.model || settings.model);
   const effort = opts.effort || settings.effort;
-  if (effort && EFFORTS.includes(effort)) args.push('--effort', effort);
 
   const content: unknown[] = [];
   if (opts.image) {
@@ -577,70 +477,54 @@ export async function askOnce(opts: OnceOptions): Promise<{ text: string; model:
     content.push({ type: 'image', source: { type: 'base64', media_type: media, data: opts.image } });
   }
   content.push({ type: 'text', text: opts.prompt });
+  const spec: RunSpec = {
+    id: 'once-' + newId(),
+    model,
+    effort: effort && EFFORTS.includes(effort) ? effort : undefined,
+    system: opts.system || 'You are a helpful design assistant. Answer exactly in the format asked.',
+    content,
+    build: false,
+  };
 
-  onceRunning++;
+  onceRunning.set(store.uid, busy + 1);
+  let handle: RunHandle | undefined;
+  let timer: NodeJS.Timeout | undefined;
   try {
     return await new Promise((resolve, reject) => {
-      let child: ChildProcess;
-      try {
-        child = spawn(resolvedBin!, args, { cwd: workspace, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-      } catch (e) {
-        reject(new Error(`Could not start Claude Code: ${(e as Error).message}`));
-        return;
-      }
-      let buf = '';
-      let stderr = '';
       let text = '';
       let result: { text: string; error?: string } | undefined;
-      const timer = setTimeout(() => {
-        child.kill();
+      timer = setTimeout(() => {
+        handle?.stop(true);
         reject(new Error('Claude took too long to answer. Try again or pick a faster model.'));
       }, opts.timeoutMs ?? 240_000);
-      const handle = (line: string) => {
+      const line = (raw: string) => {
         let m: Record<string, any>;
         try {
-          m = JSON.parse(line);
+          m = JSON.parse(raw);
         } catch {
           return;
         }
         if (m.type === 'assistant' && !m.parent_tool_use_id) {
           for (const b of m.message?.content ?? []) if (b.type === 'text' && b.text) text += b.text;
         } else if (m.type === 'rate_limit_event') {
-          noteUsage(m.rate_limit_info);
+          noteUsage(store, m.rate_limit_info);
         } else if (m.type === 'result') {
           result = m.is_error ? { text, error: String(m.result || m.subtype || 'error') } : { text: typeof m.result === 'string' && m.result ? m.result : text };
         }
       };
-      child.stdin!.on('error', () => {});
-      child.stdin!.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
-      child.stdout!.setEncoding('utf8');
-      child.stdout!.on('data', (chunk: string) => {
-        buf += chunk;
-        let nl: number;
-        while ((nl = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (line) handle(line);
-        }
-      });
-      child.stderr!.setEncoding('utf8');
-      child.stderr!.on('data', (c: string) => {
-        stderr = (stderr + c).slice(-4000);
-      });
-      child.on('error', (e) => {
-        clearTimeout(timer);
-        reject(e);
-      });
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        if (buf.trim()) handle(buf.trim());
+      const end: RunHooks['end'] = ({ code, stderr, error, lost }) => {
         if (result?.error) reject(new Error(friendlyError(result.error)));
         else if (result) resolve({ text: result.text, model });
-        else reject(new Error(friendlyError(stderr.trim() || `Claude Code exited with code ${code}`)));
-      });
+        else if (lost) reject(new Error('Your computer went offline before Claude finished. Try again once it’s back.'));
+        else reject(new Error(friendlyError(error || stderr || `Claude Code exited with code ${code}`)));
+      };
+      launch(store, spec, { line, end }, { label: 'Thumbnail design' }).then((s) => (handle = s.handle), reject);
     });
   } finally {
-    onceRunning--;
+    clearTimeout(timer);
+    const left = (onceRunning.get(store.uid) ?? 1) - 1;
+    if (left > 0) onceRunning.set(store.uid, left);
+    else onceRunning.delete(store.uid);
   }
 }
 
@@ -664,23 +548,20 @@ export interface UsageInfo {
   today: { day: string; runs: number; ok: number };
 }
 
-const usageFile = () => path.join(DATA_DIR, 'usage.json');
-let usage: UsageInfo | undefined;
+const usageFile = (store: Store) => path.join(store.dir, 'usage.json');
 
-function loadUsage(): UsageInfo {
-  if (usage) return usage;
+function loadUsage(store: Store): UsageInfo {
   try {
-    const j = JSON.parse(fs.readFileSync(usageFile(), 'utf8')) as UsageInfo;
-    usage = { windows: j.windows && typeof j.windows === 'object' ? j.windows : {}, today: j.today ?? { day: '', runs: 0, ok: 0 } };
+    const j = JSON.parse(fs.readFileSync(usageFile(store), 'utf8')) as UsageInfo;
+    return { windows: j.windows && typeof j.windows === 'object' ? j.windows : {}, today: j.today ?? { day: '', runs: 0, ok: 0 } };
   } catch {
-    usage = { windows: {}, today: { day: '', runs: 0, ok: 0 } };
+    return { windows: {}, today: { day: '', runs: 0, ok: 0 } };
   }
-  return usage;
 }
 
-function saveUsage() {
+function saveUsage(store: Store, u: UsageInfo) {
   try {
-    fs.writeFileSync(usageFile(), JSON.stringify(loadUsage()));
+    if (!store.gone) fs.writeFileSync(usageFile(store), JSON.stringify(u));
   } catch {
     /* not worth failing a run over */
   }
@@ -688,31 +569,31 @@ function saveUsage() {
 
 const dayKey = () => new Date().toLocaleDateString('en-CA');
 
-function noteUsage(info: unknown) {
+function noteUsage(store: Store, info: unknown) {
   if (!info || typeof info !== 'object') return;
   const i = info as { status?: unknown; resetsAt?: unknown; rateLimitType?: unknown; utilization?: unknown };
-  const kind = typeof i.rateLimitType === 'string' && i.rateLimitType ? i.rateLimitType : 'five_hour';
-  const u = loadUsage();
-  const prev = u.windows[kind];
+  const kind = typeof i.rateLimitType === 'string' && /^[a-z0-9_]{1,40}$/.test(i.rateLimitType) ? i.rateLimitType : 'five_hour';
+  const u = loadUsage(store);
+  const prev = Object.hasOwn(u.windows, kind) ? u.windows[kind] : undefined;
   u.windows[kind] = {
     status: typeof i.status === 'string' ? i.status : prev?.status ?? 'allowed',
     utilization: typeof i.utilization === 'number' && Number.isFinite(i.utilization) ? i.utilization : prev && prev.resetsAt === i.resetsAt ? prev.utilization : undefined,
     resetsAt: typeof i.resetsAt === 'number' ? i.resetsAt : prev?.resetsAt,
     at: Date.now(),
   };
-  saveUsage();
+  saveUsage(store, u);
 }
 
-function countRun(ok: boolean) {
-  const u = loadUsage();
+function countRun(store: Store, ok: boolean) {
+  const u = loadUsage(store);
   if (u.today.day !== dayKey()) u.today = { day: dayKey(), runs: 0, ok: 0 };
   u.today.runs++;
   if (ok) u.today.ok++;
-  saveUsage();
+  saveUsage(store, u);
 }
 
-export function getUsage(): UsageInfo {
-  const u = loadUsage();
+export function getUsage(store: Store): UsageInfo {
+  const u = loadUsage(store);
   const now = Date.now() / 1000;
   // A window that has reset is fresh again.
   const windows: Record<string, UsageWindow> = {};
