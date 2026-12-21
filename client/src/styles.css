@@ -1988,6 +1988,36 @@ select {
 .msg-model {
   text-transform: capitalize;
 }
+.live-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  font-size: 12px;
+  color: var(--text3);
+}
+.live-status .typing {
+  flex: none;
+}
+.live-status-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-status-text b {
+  font-weight: 600;
+  color: var(--text2);
+}
+.live-status-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.live-status.slow .live-status-text,
+.live-status.slow .live-status-time {
+  color: #e0a43a;
+}
 .typing {
   display: flex;
   gap: 4px;

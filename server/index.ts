@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { importXml, exportModel, exportPlace, ensureServices } from '../shared/rbxlx';
 import { buildTemplate, TEMPLATES } from '../shared/templates';
 import { normalizeSkillPrefs } from '../shared/skills';
+import { normalizeSpeed } from '../shared/livebuild';
 import { cloneInst, Tx } from '../shared/doc';
 import { authRouter, getUser, requireUser } from './auth';
 import { canPublish, HOST, INTERNAL_MCP_TOKEN, IS_PROD, PORT, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin } from './config';
@@ -221,6 +222,7 @@ api.post('/projects/:id/ai', async (req, res) => {
       selection: Array.isArray(req.body?.selection) ? req.body.selection : [],
       skills: Array.isArray(req.body?.skills) ? req.body.skills.filter((x: unknown) => typeof x === 'string').slice(0, 12) : [],
       context: typeof req.body?.context === 'string' ? req.body.context.slice(0, 4000) : undefined,
+      mode: req.body?.mode === 'play' ? 'play' : 'studio',
     });
     res.json(out);
   } catch (e) {
@@ -278,6 +280,7 @@ function settingsView() {
   return {
     model: s.model || 'sonnet',
     effort: s.effort || '',
+    speed: normalizeSpeed(s.speed),
     sendSnapshot: s.sendSnapshot ?? true,
     models: MODELS,
     efforts: EFFORTS,
@@ -296,6 +299,7 @@ api.patch('/settings', (req, res) => {
   const next: Record<string, unknown> = {};
   if (typeof b.model === 'string') next.model = b.model.trim().slice(0, 100);
   if (typeof b.effort === 'string') next.effort = EFFORTS.includes(b.effort) ? b.effort : '';
+  if (typeof b.speed === 'string') next.speed = normalizeSpeed(b.speed);
   if (typeof b.sendSnapshot === 'boolean') next.sendSnapshot = b.sendSnapshot;
   if (b.skills && typeof b.skills === 'object') next.skills = normalizeSkillPrefs(b.skills);
   updateSettings(next);

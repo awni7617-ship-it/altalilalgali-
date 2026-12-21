@@ -4,6 +4,7 @@
 import type { AppSettings, AskBody, AuthStatus, ClaudeStatus, ServerApi, SettingsChange } from '../api';
 import type { ChatMessage, ProjectMeta } from '@shared/types';
 import { normalizeSkillPrefs, type SkillPrefs } from '@shared/skills';
+import { normalizeSpeed, type Speed } from '@shared/livebuild';
 import { exportModel, importXml } from '@shared/rbxlx';
 import { buildTemplate, TEMPLATES } from '@shared/templates';
 import { ls } from '../lib/ls';
@@ -21,6 +22,7 @@ export const LOCAL_MODELS: AppSettings['models'] = [
 interface LocalSettings {
   model: string;
   effort: string;
+  speed: Speed;
   sendSnapshot: boolean;
   skills: SkillPrefs;
 }
@@ -29,6 +31,7 @@ function normalizeSettings(raw: Partial<LocalSettings>): LocalSettings {
   return {
     model: typeof raw.model === 'string' && raw.model ? raw.model : 'default',
     effort: typeof raw.effort === 'string' ? raw.effort : '',
+    speed: normalizeSpeed(raw.speed),
     sendSnapshot: raw.sendSnapshot !== false,
     skills: normalizeSkillPrefs(raw.skills),
   };
@@ -49,7 +52,7 @@ export function loadSettings(): Promise<LocalSettings> {
 async function saveLocalSettings(change: SettingsChange): Promise<LocalSettings> {
   const next = normalizeSettings({ ...(await loadSettings()), ...change });
   settingsP = Promise.resolve(next);
-  ls.set('zest.ai', JSON.stringify({ model: next.model, effort: next.effort, sendSnapshot: next.sendSnapshot }));
+  ls.set('zest.ai', JSON.stringify({ model: next.model, effort: next.effort, speed: next.speed, sendSnapshot: next.sendSnapshot }));
   await kv.put('settings', next);
   return next;
 }

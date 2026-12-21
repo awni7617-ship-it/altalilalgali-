@@ -12,8 +12,10 @@ import { editor, useEditorUI } from '../studio/editor';
 import { GuiOverlay } from '../studio/GuiOverlay';
 import { Glyph } from '../studio/icons';
 import { RobloxDialog } from '../studio/PublishDialogs';
+import { clock, describeProgress, isBuilding, trackBuildProgress, useBuildProgress, useElapsed } from '../studio/progress';
 import { getDraft, setDraft, takeStartPrompt } from '../route';
-import { useSettings } from '../lib/settings';
+import { saveSettings, useSettings } from '../lib/settings';
+import { normalizeSpeed, SPEEDS } from '@shared/livebuild';
 import { claudeReady, closeChat, newChat, openChat, send, stop, textOf, undo, usePlayChat } from './chat';
 import { BotFace } from './BotFace';
 import { useTeam } from './team';
@@ -307,6 +309,27 @@ const SheetMessage = memo(function SheetMessage({ m, live, canUndo }: { m: ChatM
   );
 });
 
+/** Fast / Balanced / Careful: how long Claude thinks before it builds. */
+function SpeedSwitch() {
+  const raw = useSettings((s) => s.settings?.speed);
+  const speed = normalizeSpeed(raw);
+  const hint = SPEEDS.find((x) => x.id === speed)?.hint;
+  if (!raw) return null;
+  return (
+    <div className="speed-row">
+      <div className="speed-seg" role="radiogroup" aria-label="Build speed">
+        {SPEEDS.map((x) => (
+          <button key={x.id} role="radio" aria-checked={speed === x.id} className={speed === x.id ? 'on' : ''} onClick={() => void saveSettings({ speed: x.id })}>
+            {x.id === 'fast' && '⚡ '}
+            {x.label}
+          </button>
+        ))}
+      </div>
+      <small>{hint}</small>
+    </div>
+  );
+}
+
 function ChatSheet({ onClose }: { onClose: () => void }) {
   const messages = usePlayChat((s) => s.messages);
   const liveId = usePlayChat((s) => s.liveId);
@@ -331,6 +354,7 @@ function ChatSheet({ onClose }: { onClose: () => void }) {
           <Glyph name="close" size={16} />
         </button>
       </div>
+      <SpeedSwitch />
       <div className="sheet-list" ref={list}>
         {messages.length === 0 && (
           <div className="sheet-empty">
@@ -391,9 +415,38 @@ function Menu({ items, onClose }: { items: { icon: Parameters<typeof Glyph>[0]['
 
 // ---- toasts ------------------------------------------------------------------------------------
 
+/** What the team is doing right now: phase, time, steps. Always visible while Claude works. */
+function BuildBar({ onOpen, prompt }: { onOpen: () => void; prompt?: string }) {
+  const p = useBuildProgress();
+  const on = isBuilding(p.phase);
+  useElapsed(p.startedAt, on);
+  if (!on) return null;
+  const v = describeProgress(p);
+  const a = agentDef(v.agent);
+  return (
+    <div className={`build-bar glass phase-${v.phase} ${v.slow ? 'slow' : ''}`} role="status" aria-live="polite" style={{ ['--c' as string]: a.color }}>
+      <button className="bb-main" onClick={onOpen} aria-label="Open team chat">
+        <BotFace id={v.agent} size={34} status={v.phase === 'building' ? 'working' : 'thinking'} />
+        <span className="bb-text">
+          <b>{v.title}</b>
+          <small>{v.detail || (prompt ? `“${prompt}”` : '')}</small>
+        </span>
+        <span className="bb-time">{clock(v.elapsed)}</span>
+      </button>
+      <button className="bb-stop" onClick={stop} aria-label="Stop">
+        <Glyph name="stop" size={14} />
+      </button>
+      <span className="bb-track">
+        <span />
+      </span>
+    </div>
+  );
+}
+
 function DoneToast({ onChat }: { onChat: () => void }) {
   const last = usePlayChat((s) => s.lastDone);
   const undoable = usePlayChat((s) => s.undoable);
+  const progress = useBuildProgress();
   const [shown, setShown] = useState<string | null>(null);
   useEffect(() => {
     if (!last || !last.edits) return;
@@ -403,11 +456,12 @@ function DoneToast({ onChat }: { onChat: () => void }) {
   }, [last]);
   if (!last || shown !== last.id) return null;
   const can = !!last.tx && undoable.has(last.tx);
+  const took = progress.phase === 'done' && progress.startedAt ? Math.round((progress.endedAt - progress.startedAt) / 1000) : 0;
   return (
     <div className="toast done" role="status">
       <span className="toast-check">✓</span>
       <span className="toast-text">
-        <b>Done!</b> {last.edits} change{last.edits === 1 ? '' : 's'}
+        <b>Done{took ? ` in ${clock(took)}` : '!'}</b> {last.edits} change{last.edits === 1 ? '' : 's'}
       </span>
       <button className="toast-btn" onClick={onChat}>
         Chat
@@ -528,6 +582,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
     editor.connect(projectId);
     useEditorUI.getState().set({ tabs: [], activeTab: 'scene', selection: [], playing: false, meta: null });
     openChat(projectId);
+    trackBuildProgress();
     watchUsage();
     return () => {
       editor.disconnect();
@@ -609,7 +664,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
       window.dispatchEvent(new CustomEvent('zest-play-draft', { detail: q }));
       return;
     }
-    setTimeout(() => doSend(q), 1400);
+    setTimeout(() => doSend(q), 400);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meta, claude, settings, ready]);
 
@@ -724,14 +779,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
             ))}
           </div>
         )}
-        {running && !typing && lastUser && (
-          <button className="now-building glass" onClick={() => setSheet(true)}>
-            <span className="spinner small" />
-            <span className="nb-text">
-              Building: <b>{lastUser.text}</b>
-            </span>
-          </button>
-        )}
+        {running && !typing && <BuildBar onOpen={() => setSheet(true)} prompt={lastUser?.text} />}
         <div className="dock-row">
           <button className="icon-round chat-btn" onClick={() => setSheet(true)} aria-label="Team chat">
             <Glyph name="chat" size={18} />

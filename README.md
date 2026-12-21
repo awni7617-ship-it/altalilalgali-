@@ -18,6 +18,9 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
     pinch to zoom, and **tap anything** to point at it ("make *this* bigger").
   - **Usage left** in the top-left corner shows how much of your Claude plan is left (5-hour and weekly
     windows, with reset times). Tap it for details.
+  - **You always know what's happening.** A build bar above the prompt shows who is working and on what
+    ("Bolt: Building Obby · 3 steps · 24 new"), a running timer, and a stop button. While Claude is still
+    planning it says so, and if something takes unusually long it tells you and offers to stop.
   - **Next-step ideas** after every build. Tap one and the team builds it.
   - Particles, fire, smoke and sparkles play live; your game's ScreenGuis show on top.
   - The ⋯ menu has Put it on Roblox, Download, Make a thumbnail, Open in Studio, team chat and Undo.
@@ -28,6 +31,10 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
 - **Claude builds in your game, live.** Describe what you want ("a lava obby with 15 stages and a timer"). Claude
   makes parts, models, lights, effects, UI and Luau scripts while you watch. It can also *look* at your viewport
   to check its work.
+  - **Build speed:** ⚡ **Fast** (the default) plans briefly and then builds live, piece by piece, in a single
+    pass, so the first parts appear within seconds of Claude starting to write. **Balanced** thinks longer
+    first (better for big games and tricky scripts). **Careful** builds step by step with tools, reads your
+    scripts and checks its work, and is the slowest. Change it in team chat, the Studio AI panel or Settings.
   - Pick the model: **Opus**, **Sonnet** or **Haiku** (or type any model name), plus a thinking-effort setting.
   - **Undo changes** on any reply undoes everything Claude did in that reply.
   - It knows what you have selected, and can attach a snapshot of the viewport.
@@ -72,6 +79,10 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
 The same studio also runs as a claude.ai artifact, a page inside Claude. You don't need a server, a terminal or
 `claude auth login`.
 
+- **Speed:** each tool step in a page like this is a separate request in which Claude thinks and re-reads the
+  whole game, so Fast and Balanced skip tool steps entirely. Claude writes the whole change as a stream of small
+  JSON steps, and each one runs in your game as soon as it's complete. A picture of the viewport is only sent
+  once there's something to see.
 - **Claude** runs on your claude.ai plan. The first time you ask it to build, Claude asks you to allow it. The
   model picker offers *Balanced* and *Most capable*, plus Opus, Sonnet and Haiku by name. If a named model isn't
   offered there, it falls back to the closest tier and says so under the reply.
@@ -254,6 +265,9 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
   If `claude` isn't found, set `CLAUDE_BIN` in `.env`.
 - **"You've hit your Claude usage limit"**: wait for it to reset (the usage card in Play mode shows when), or
   switch to Haiku.
+- **Builds feel slow**: check that build speed is ⚡ Fast and thinking effort is Auto (Settings → Claude). A
+  bigger model or higher effort thinks longer before the first part appears. The build bar shows whether
+  Claude is still planning or already building.
 - **Roblox sign-in says redirect mismatch**: the redirect URL in your Roblox app must exactly match
   `PUBLIC_URL/auth/callback`.
 
@@ -273,6 +287,9 @@ npm run typecheck
   (`api.ts`) and the Claude runner (`ai.ts`). `__ARTIFACT__` switches between the two builds at compile time.
 - `shared/aitools.ts` and `shared/prompt.ts`: Claude's building tools and instructions, shared by the
   server's MCP tools and the artifact.
+- `shared/livebuild.ts`: the live build format (one JSON step per line), the stream parser that pulls complete
+  steps out of streamed text, and the speed settings. `client/src/studio/progress.ts` turns AI events into
+  the build bar's phase, timer and stall notices.
 - `shared/skills/`: the built-in skills (one file per category), matching (`pickSkills`), and the
   `read_skill` tool. Add a skill by adding an entry to a category file. `tests/skills.test.ts` checks them all.
 - `client/src/play/`: Play mode. `world.ts` (the 3D world and input), `player.ts` (walking and collisions),

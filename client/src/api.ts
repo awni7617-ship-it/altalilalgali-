@@ -1,3 +1,4 @@
+import type { Speed } from '@shared/livebuild';
 import type { ChatMessage, ProjectMeta } from '@shared/types';
 import type { SkillPrefs } from '@shared/skills';
 import { localApi } from './local/api';
@@ -46,6 +47,8 @@ export interface ClaudeStatus {
 export interface AppSettings {
   model: string;
   effort: string;
+  /** How Claude builds: fast (live, light thinking), balanced (live) or careful (step by step). */
+  speed: Speed;
   sendSnapshot: boolean;
   models: { id: string; label: string; hint: string }[];
   efforts: string[];
@@ -55,7 +58,7 @@ export interface AppSettings {
   skills: SkillPrefs;
 }
 
-export type SettingsChange = Partial<Pick<AppSettings, 'model' | 'effort' | 'sendSnapshot' | 'skills'>>;
+export type SettingsChange = Partial<Pick<AppSettings, 'model' | 'effort' | 'speed' | 'sendSnapshot' | 'skills'>>;
 
 export interface AskBody {
   prompt: string;
@@ -67,6 +70,8 @@ export interface AskBody {
   skills?: string[];
   /** Extra instructions for this message (Play mode). */
   context?: string;
+  /** Where it was sent from: Play asks for next-step ideas. */
+  mode?: 'play' | 'studio';
 }
 
 /** What's known about your Claude plan's limits. */

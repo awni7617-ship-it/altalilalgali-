@@ -258,6 +258,26 @@
   font-size: 12px;
   line-height: 1.45;
 }
+.speed-pick {
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg0);
+}
+.speed-pick button {
+  min-width: 78px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--text2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.speed-pick button.on {
+  background: var(--accent);
+  color: #fff;
+}
 .row-gap {
   display: flex;
   align-items: center;

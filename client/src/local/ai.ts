@@ -1,10 +1,19 @@
 // Claude in the artifact build. There is no Claude Code process here: the page asks Claude
 // through the claude.ai runtime's `sample` capability, on the viewer's own Claude plan, and
-// hands it the same building tools the server exposes over MCP (shared/aitools), running them
-// right here against the open game. Progress is reported with the same events the server
-// sends, so the AI panel works unchanged.
+// runs the same building tools the server exposes over MCP (shared/aitools) right here
+// against the open game. Progress is reported with the same events the server sends.
+//
+// Two ways to build:
+// - Live (Fast and Balanced): ONE Claude pass. Claude writes every change as a line of JSON
+//   and each line runs the moment it arrives (shared/livebuild), so the game appears while
+//   Claude is still writing. Every tool round would otherwise think and re-read everything.
+// - Step by step (Careful): Claude calls the tools itself over several rounds, so it can read
+//   scripts and check its work, at the cost of waiting for each round.
 
+import { PLAY_REPLY_STYLE } from '@shared/agents';
 import { brief, runTool, TOOL_SPECS, treeText, type ToolHost } from '@shared/aitools';
+import { isScript } from '@shared/classes';
+import { liveRules, ObjectStream, parseStep, type Speed } from '@shared/livebuild';
 import { newId, pathOf, type Tx } from '@shared/doc';
 import { systemPrompt } from '@shared/prompt';
 import { attachedSkillsText, pickSkills, READ_SKILL_SPEC, readSkill, skillCatalog, type Skill, type SkillPrefs } from '@shared/skills';
@@ -27,7 +36,11 @@ interface RunBody {
   skills?: string[];
   /** Extra instructions for this message (Play mode). */
   context?: string;
+  mode?: 'play' | 'studio';
 }
+
+/** Whether Claude has been asked anything in this view yet (the first call asks to allow it). */
+let askedBefore = false;
 
 // ---- usage: the page can't see your plan's numbers, only whether a limit was hit ---------------
 
@@ -115,7 +128,9 @@ function replyText(m: ChatMessage): string {
     .map((p) => p.text)
     .join('\n')
     .trim();
-  const tools = (m.parts ?? []).filter((p): p is ChatPart & { type: 'tool' } => p.type === 'tool').map((p) => `${p.name}${p.ok === false ? ' (failed)' : ''}`);
+  const tools = (m.parts ?? [])
+    .filter((p): p is ChatPart & { type: 'tool' } => p.type === 'tool')
+    .map((p) => `${p.name}${p.ok === false ? ` (failed: ${String(p.result ?? '').slice(0, 160)})` : ''}`);
   return [text, tools.length ? `[Tools used: ${tools.join(', ')}]` : ''].filter(Boolean).join('\n') || '(no reply)';
 }
 
@@ -133,6 +148,41 @@ function gameContext(projectName: string, selection: string[], treeLines: number
   ]
     .filter((l, i) => l || i < 2)
     .join('\n');
+}
+
+/** Every script's source (selected ones first, then the shortest), up to a budget. */
+function scriptsContext(selection: string[], budget: number): string {
+  const doc = editor.doc;
+  const sel = new Set(selection);
+  const scripts = Object.values(doc.inst)
+    .filter((i) => isScript(i.cls))
+    .sort((a, b) => Number(sel.has(b.id)) - Number(sel.has(a.id)) || String(a.p.Source ?? '').length - String(b.p.Source ?? '').length);
+  if (!scripts.length) return '\n\nThere are no scripts yet.';
+  const out = ['', '', 'Scripts (complete source, so you can edit them with edit_script):'];
+  const skipped: string[] = [];
+  let used = 0;
+  for (const s of scripts) {
+    const src = String(s.p.Source ?? '');
+    if (used + src.length > budget) {
+      skipped.push(pathOf(doc, s.id));
+      continue;
+    }
+    used += src.length;
+    out.push(`### ${pathOf(doc, s.id)} [${s.cls}] #${s.id}`, src.trim() ? src : '(empty)');
+  }
+  if (skipped.length) out.push(`(Not shown, too long: ${skipped.join(', ')}. To change one of these, replace it whole with write_script.)`);
+  return out.join('\n');
+}
+
+/** Whether there is anything to see yet (a picture of an empty baseplate only slows Claude down). */
+function worldHasContent(): boolean {
+  const doc = editor.doc;
+  let n = 0;
+  for (const i of Object.values(doc.inst)) {
+    if (i.name === 'Baseplate' || i.cls === 'SpawnLocation' || i.cls === 'Terrain') continue;
+    if (/Part$|^Model$|^MeshPart$/.test(i.cls) && ++n >= 3) return true;
+  }
+  return false;
 }
 
 const bytes = (turns: Turn[]) => turns.reduce((n, t) => n + new TextEncoder().encode(t.content).length, 0);
@@ -189,9 +239,11 @@ export async function startRun(projectId: string, body: RunBody): Promise<{ runI
   const ctl = new AbortController();
   activeRuns.set(projectId, () => ctl.abort());
   // Events carry copies: the panel keeps its own state.
-  emitAIEvent({ kind: 'start', runId, user: { ...userMsg }, assistant: { ...assistant, parts: [] } });
+  const speed = settings.speed;
+  emitAIEvent({ kind: 'start', runId, user: { ...userMsg }, assistant: { ...assistant, parts: [] }, speed, firstCall: !askedBefore });
+  askedBefore = true;
   void store.saveChat(projectId, [...history, userMsg]).catch(() => undefined);
-  void run({ sample, projectId, body, model, history, userMsg, assistant, ctl, prefs: settings.skills, skills: picked.skills }).finally(() =>
+  void run({ sample, projectId, body, model, speed, history, userMsg, assistant, ctl, prefs: settings.skills, skills: picked.skills }).finally(() =>
     activeRuns.delete(projectId),
   );
   return { runId };
@@ -202,6 +254,7 @@ async function run(r: {
   projectId: string;
   body: RunBody;
   model: string;
+  speed: Speed;
   history: ChatMessage[];
   userMsg: ChatMessage;
   assistant: ChatMessage;
@@ -271,32 +324,32 @@ async function run(r: {
 
   try {
     const limits = await sample.limits().catch(() => null);
-    const images = body.image && limits?.images ? [jpegBlob(body.image)].filter((b) => b.size <= limits.images!.maxInputBytes) : [];
     const canUseTools = !!limits?.tools;
+    // Live unless you asked for Careful (and the view can run tools).
+    const live = r.speed !== 'careful' || !canUseTools;
+    const fast = r.speed === 'fast';
+    const wantImage = !!body.image && (!live || worldHasContent());
+    const images = wantImage && limits?.images ? [jpegBlob(body.image!)].filter((b) => b.size <= limits.images!.maxInputBytes) : [];
     const maxTools = limits?.tools?.maxCount ?? TOOL_SPECS.length + 1;
     const specs = TOOL_SPECS.slice(0, Math.max(1, maxTools - 1));
-    // Claude can load any other skill guide itself (when tools are available).
-    const withSkillTool = canUseTools && maxTools > specs.length;
+    // Step by step, Claude can load any other skill guide itself.
+    const withSkillTool = !live && maxTools > specs.length;
     const catalog = withSkillTool ? skillCatalog(prefs) : '';
+    const play = body.mode === 'play';
 
     // Standing instructions, then the conversation so far, then this message with the game state.
     const rules: Turn = {
       role: 'user',
-      content: `${systemPrompt('browser')}${catalog ? `\n\n${catalog}` : ''}\n(Those are your standing instructions. The conversation follows.)`,
+      content: `${systemPrompt(live ? 'live' : 'browser')}${catalog ? `\n\n${catalog}` : ''}\n(Those are your standing instructions. The conversation follows.)`,
     };
     const past: Turn[] = [];
     for (const m of r.history.slice(-16)) {
       if (m.role === 'user' && m.text?.trim()) past.push({ role: 'user', content: m.text });
       else if (m.role === 'assistant') past.push({ role: 'assistant', content: replyText(m) });
     }
-    const jsonMode = !canUseTools;
-    const jsonRules = jsonMode
-      ? `\n\nIn this view you can't call tools directly. Instead reply with ONLY one JSON object: {"reply": "<short message to the user>", "actions": [{"tool": "<tool name>", "args": {…}}]}. The actions run in order. Tools:\n${specs
-          .map((s) => `- ${s.name}: ${s.description} Args: ${JSON.stringify(s.inputSchema?.properties ?? {})}`)
-          .join('\n')}`
-      : '';
     let treeLines = 350;
-    let skillBudget = 60000;
+    let skillBudget = live ? (fast ? 16000 : 40000) : 60000;
+    let scriptBudget = fast ? 24000 : 48000;
     const build = () => [
       rules,
       ...past,
@@ -306,8 +359,10 @@ async function run(r: {
           body.prompt +
           attachedSkillsText(r.skills, skillBudget) +
           gameContext(host.name, body.selection ?? [], treeLines, images.length > 0) +
+          (live ? scriptsContext(body.selection ?? [], scriptBudget) : '') +
           (body.context ? `\n\n---\n${body.context}` : '') +
-          jsonRules,
+          (play && !live ? `\n${PLAY_REPLY_STYLE}` : '') +
+          (live ? liveRules(TOOL_SPECS, { ideas: play }) : ''),
       },
     ];
     let turns = build();
@@ -319,6 +374,7 @@ async function run(r: {
     if (bytes(turns) > max) {
       treeLines = 80;
       skillBudget = 12000;
+      scriptBudget = 8000;
       turns = build();
     }
 
@@ -328,9 +384,65 @@ async function run(r: {
       opts.model = model;
       opts.modelTier = /opus/i.test(model) ? 'complex' : 'default';
     }
-    if (r.body.effort && EFFORTS.has(r.body.effort)) opts.effort = r.body.effort as SampleOptions['effort'];
+    // Fast thinks briefly before it starts writing, unless you picked an effort yourself.
+    const effort = body.effort && EFFORTS.has(body.effort) ? body.effort : fast ? 'low' : '';
+    if (effort) opts.effort = effort as SampleOptions['effort'];
 
-    if (!jsonMode) {
+    const applyModel = (res: { modelApplied?: string; modelTierApplied?: string }) => {
+      assistant.model = res.modelApplied
+        ? modelLabel(res.modelApplied)
+        : `${TIER_LABEL[res.modelTierApplied ?? 'default'] ?? 'Claude'}${opts.model ? ` (${modelLabel(opts.model)} wasn’t available)` : ''}`;
+    };
+
+    if (live) {
+      const stream = new ObjectStream();
+      let steps = 0;
+      let doneText = '';
+      let ideas: string[] = [];
+      const problems: string[] = [];
+      const para = (text: string) => {
+        const last = parts[parts.length - 1];
+        addText(last?.type === 'text' && last.text.trim() ? `\n\n${text}` : text);
+      };
+      const handle = (raw: string) => {
+        steps++;
+        const step = parseStep(raw);
+        if (step.kind === 'say') {
+          if (step.text) para(step.text);
+        } else if (step.kind === 'do') {
+          try {
+            call(step.tool, step.args);
+          } catch (e) {
+            if (ctl.signal.aborted) throw e;
+            problems.push(`${step.tool.replace(/_/g, ' ')}: ${(e as Error).message}`);
+          }
+        } else if (step.kind === 'done') {
+          doneText = step.text;
+          ideas = step.ideas;
+        } else problems.push(step.error);
+      };
+      try {
+        const res = await sample(turns, {
+          ...opts,
+          onText: ({ delta }) => {
+            for (const raw of stream.push(delta)) handle(raw);
+          },
+        });
+        applyModel(res);
+        if (stream.unfinished) problems.push('The last step was cut off before it was finished.');
+        if (res.truncated || stream.unfinished) para('_(Claude ran out of room for this message. Say “continue” to finish.)_');
+      } finally {
+        // Whatever happened, say what was done.
+        if (!steps && stream.stray.trim()) para(stream.stray.trim());
+        if (doneText) para(doneText);
+        else if (changed && !ctl.signal.aborted) para('Done!');
+        if (problems.length) {
+          const what = problems.slice(0, 2).join('; ').slice(0, 300).replace(/[_*`]/g, ' ');
+          para(`⚠️ ${problems.length === 1 ? 'One step' : `${problems.length} steps`} didn’t work (${what}). Say “fix it” and the team will sort it out.`);
+        }
+        if (ideas.length) addText(play ? `\n\nIDEAS: ${ideas.join(' | ')}` : `\n\n_Next ideas: ${ideas.join(' · ')}_`);
+      }
+    } else {
       const tools: SampleTool[] = [...specs, ...(withSkillTool ? [READ_SKILL_SPEC] : [])].map((s) => ({
         name: s.name,
         description: s.description,
@@ -338,22 +450,8 @@ async function run(r: {
         execute: (input) => call(s.name, input),
       }));
       const res = await sample(turns, { ...opts, tools, onText: ({ delta }) => addText(delta) });
-      assistant.model = res.modelApplied
-        ? modelLabel(res.modelApplied)
-        : `${TIER_LABEL[res.modelTierApplied ?? 'default'] ?? 'Claude'}${opts.model ? ` (${modelLabel(opts.model)} wasn’t available)` : ''}`;
+      applyModel(res);
       if (res.truncated) addText('\n\n_(Claude ran out of room for this message. Say “continue” to finish.)_');
-    } else {
-      const out = await sample.json<{ reply?: unknown; actions?: unknown }>(turns, opts);
-      const actions = Array.isArray(out?.actions) ? out.actions : [];
-      for (const a of actions as { tool?: unknown; args?: unknown }[]) {
-        if (ctl.signal.aborted) break;
-        try {
-          call(String(a?.tool ?? ''), a?.args ?? {});
-        } catch {
-          /* shown in its chip */
-        }
-      }
-      addText(typeof out?.reply === 'string' && out.reply.trim() ? out.reply : actions.length ? 'Done.' : '(no reply)');
     }
     noteRun(true, false);
     emitAIEvent({ kind: 'limits', info: { status: 'allowed' } });

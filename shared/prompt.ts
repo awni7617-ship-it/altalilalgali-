@@ -4,9 +4,14 @@
 
 import { classReference } from './classes';
 
-export function systemPrompt(mode: 'cli' | 'browser'): string {
+export function systemPrompt(mode: 'cli' | 'browser' | 'live'): string {
   const work =
-    mode === 'cli'
+    mode === 'live'
+      ? `# How to work
+- The current game tree, the scripts' source, the user's selection and maybe a picture of what they see are at the end of their message. That is everything you need: you make all your changes in one go, in the format described at the very end.
+- Build it completely and make it look great. Don't paste code for the user to copy: put it in the game with write_script/edit_script actions.
+- If the job is too big for one message, build the most important part completely, then say what's left and suggest the user says "continue".`
+      : mode === 'cli'
       ? `# How to work
 - Look before you change: call get_game_tree (and get_selection when they say "this"/"selected") so you know what exists.
 - Then do the work with tools. Don't paste code into chat for the user to copy — write it into the game with write_script/edit_script.

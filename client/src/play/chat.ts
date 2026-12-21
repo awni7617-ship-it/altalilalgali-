@@ -7,6 +7,7 @@ import type { ChatMessage, ChatPart } from '@shared/types';
 import { api, type ClaudeStatus } from '../api';
 import { loadSettings, useSettings } from '../lib/settings';
 import { onAIEvent } from '../studio/editor';
+import { markSendFailed, markSending } from '../studio/progress';
 
 export interface PlayChat {
   projectId: string | null;
@@ -205,6 +206,7 @@ export async function send(prompt: string, opts: { capture?: () => string | unde
     }
   }
   set({ running: true, error: '', ideas: [] });
+  markSending();
   try {
     await api.askAI(projectId, {
       prompt: text,
@@ -214,9 +216,11 @@ export async function send(prompt: string, opts: { capture?: () => string | unde
       selection: opts.selection ?? [],
       skills: [],
       context: playContext(opts.where),
+      mode: 'play',
     });
     return true;
   } catch (e) {
+    markSendFailed();
     set({ running: false, error: (e as Error).message, ideas: ideasFrom(get().messages) });
     return false;
   }

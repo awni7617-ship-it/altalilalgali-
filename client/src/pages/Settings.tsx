@@ -17,6 +17,7 @@ import {
   type SkillCat,
   type SkillPrefs,
 } from '@shared/skills';
+import { normalizeSpeed, SPEEDS } from '@shared/livebuild';
 import { exportPlace } from '@shared/rbxlx';
 import { api, type AuthStatus } from '../api';
 import { AppHeader } from '../components/AppHeader';
@@ -587,6 +588,20 @@ function ClaudeSection() {
       <div className="set-card">
         <div className="set-row">
           <div className="set-label">
+            <b>Build speed</b>
+            <small>{SPEEDS.find((x) => x.id === normalizeSpeed(s.speed))?.hint}</small>
+          </div>
+          <div className="speed-pick" role="radiogroup" aria-label="Build speed">
+            {SPEEDS.map((x) => (
+              <button key={x.id} role="radio" aria-checked={normalizeSpeed(s.speed) === x.id} className={normalizeSpeed(s.speed) === x.id ? 'on' : ''} onClick={() => void saveSettings({ speed: x.id })}>
+                {x.id === 'fast' && '⚡ '}
+                {x.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="set-row">
+          <div className="set-label">
             <b>Model</b>
             <small>{s.models.find((m) => m.id === s.model)?.hint ?? 'A model name or id your plan can use.'}</small>
           </div>
@@ -617,7 +632,7 @@ function ClaudeSection() {
         <div className="set-row">
           <div className="set-label">
             <b>Thinking effort</b>
-            <small>Higher effort plans bigger builds more carefully but takes longer and uses more of your limits.</small>
+            <small>How hard Claude thinks before it builds. Auto follows the build speed (Fast thinks briefly). Higher effort takes longer and uses more of your limits.</small>
           </div>
           <select value={s.effort} onChange={(e) => void saveSettings({ effort: e.target.value })}>
             <option value="">Auto</option>
@@ -710,7 +725,7 @@ function StorageSection() {
   };
 
   const backupSettings = async () => {
-    const data = { app: 'zest-studio', kind: 'settings', version: 1, savedAt: new Date().toISOString(), settings: { model: settings.model, effort: settings.effort, sendSnapshot: settings.sendSnapshot, skills: settings.skills } };
+    const data = { app: 'zest-studio', kind: 'settings', version: 1, savedAt: new Date().toISOString(), settings: { model: settings.model, effort: settings.effort, speed: settings.speed, sendSnapshot: settings.sendSnapshot, skills: settings.skills } };
     const r = await saveFile('zest-settings.json', JSON.stringify(data, null, 2));
     if (r.message) setMsg({ kind: 'err', text: r.message });
   };
@@ -724,6 +739,7 @@ function StorageSection() {
       await saveSettings({
         ...(typeof s.model === 'string' ? { model: s.model } : {}),
         ...(typeof s.effort === 'string' ? { effort: s.effort } : {}),
+        ...(typeof s.speed === 'string' ? { speed: normalizeSpeed(s.speed) } : {}),
         ...(typeof s.sendSnapshot === 'boolean' ? { sendSnapshot: s.sendSnapshot } : {}),
         ...(s.skills ? { skills: s.skills as SkillPrefs } : {}),
       });

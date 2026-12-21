@@ -240,6 +240,8 @@ export interface Settings {
   connectorToken?: string;
   model?: string;
   effort?: string;
+  /** fast | balanced | careful (see shared/livebuild). */
+  speed?: string;
   lastProjectId?: string;
   sendSnapshot?: boolean;
   /** Skill preferences (see shared/skills); normalized when read. */

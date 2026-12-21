@@ -252,15 +252,19 @@ export function splitIdeas(text: string): { text: string; ideas: string[] } {
   return { text: text.trimEnd().slice(0, m.index).trimEnd(), ideas };
 }
 
-/** Extra instructions sent with a message from Play mode. */
+/** Extra instructions sent with a message from Play mode: where the player is and what they want. */
 export function playContext(player?: number[] | null): string {
   const at = player && player.every(Number.isFinite) ? ` They are standing at [${player.map((v) => Math.round(v)).join(', ')}].` : '';
   return [
     `The user is in Play mode, walking around their game as a player (often on a phone) while your AI team of bots builds around them.${at}`,
     'When where to build is up to you, build where they can see it (in front of or around them) and keep the spawn area clear.',
     'Make big, complete, good-looking changes in one go: the user wants the AI to do everything.',
-    'Reply in 1 to 3 short, friendly sentences (no lists, no code). Then end with one last line exactly like:',
-    'IDEAS: <idea> | <idea> | <idea>',
-    'with three short next steps for this game (at most 6 words each) that the user can tap.',
   ].join('\n');
 }
+
+/** How to reply in Play mode when Claude answers in prose (step-by-step builds and Claude Code). */
+export const PLAY_REPLY_STYLE = [
+  'Reply in 1 to 3 short, friendly sentences (no lists, no code). Then end with one last line exactly like:',
+  'IDEAS: <idea> | <idea> | <idea>',
+  'with three short next steps for this game (at most 6 words each) that the user can tap.',
+].join('\n');

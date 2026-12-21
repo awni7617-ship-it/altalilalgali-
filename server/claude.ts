@@ -13,6 +13,9 @@ import { newId } from '../shared/doc';
 import type { ChatMessage, ChatPart } from '../shared/types';
 import { CLAUDE, DATA_DIR, INTERNAL_MCP_TOKEN, PORT, ROOT_DIR } from './config';
 import { attachedSkillsText, normalizeSkillPrefs, pickSkills, skillCatalog } from '../shared/skills';
+import { PLAY_REPLY_STYLE } from '../shared/agents';
+import { treeText } from '../shared/aitools';
+import { normalizeSpeed } from '../shared/livebuild';
 import { SYSTEM_PROMPT } from './prompt';
 import { broadcast } from './realtime';
 import { getAIHistory, getChat, getProject, getSettings, saveChat } from './storage';
@@ -133,8 +136,10 @@ export interface RunOptions {
   selection?: string[];
   /** Skill ids the user picked for this message. */
   skills?: string[];
-  /** Extra instructions for this message (Play mode: where the player is, reply style). */
+  /** Extra instructions for this message (Play mode: where the player is). */
   context?: string;
+  /** Play mode asks for short replies and next-step ideas. */
+  mode?: 'play' | 'studio';
 }
 
 export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
@@ -147,7 +152,9 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   const chat = getChat(opts.projectId);
   const settings = getSettings();
   const model = (opts.model || settings.model || CLAUDE.defaultModel).trim();
-  const effort = opts.effort || settings.effort;
+  const speed = normalizeSpeed(settings.speed);
+  // Fast: Claude thinks briefly before each step, unless you picked an effort yourself.
+  const effort = opts.effort || settings.effort || (speed === 'fast' ? 'low' : '');
   const runId = 'ai-' + newId();
 
   // A model switch starts a fresh Claude session (the history stays visible in the chat).
@@ -211,7 +218,12 @@ export async function startRun(opts: RunOptions): Promise<{ runId: string }> {
   const sel = (opts.selection ?? []).map((id) => project.doc.inst[id]).filter(Boolean);
   if (sel.length) promptText += `\n\n[Currently selected in the editor: ${sel.slice(0, 20).map((i) => `${i.name} [${i.cls}] #${i.id}`).join(', ')}]`;
   promptText += attachedSkillsText(picked.skills);
+  if (speed === 'fast') {
+    // Save Claude a round: it gets the tree now, and doesn't stop to look at screenshots.
+    promptText += `\n\n---\nThe user is watching and waiting, so be quick: don't call view_game or get_game_tree (the game tree is below), and do the work in as few, big tool calls as you can (several tools in one turn when they don't depend on each other).\n\nGame tree right now:\n${treeText(project.doc, project.doc.root, 6, 250)}`;
+  }
   if (opts.context) promptText += `\n\n---\n${opts.context}`;
+  if (opts.mode === 'play') promptText += `\n\n${PLAY_REPLY_STYLE}`;
   const content: unknown[] = [{ type: 'text', text: promptText }];
   if (opts.image) {
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: opts.image } });

@@ -1,12 +1,14 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, ChatPart } from '@shared/types';
 import { pickSkills, SKILL_CATS, enabledSkills, findSkill, type Skill, type SkillPrefs } from '@shared/skills';
+import { normalizeSpeed, SPEEDS, type Speed } from '@shared/livebuild';
 import { api, type ClaudeStatus, type SettingsChange } from '../api';
 import { askConfirm } from '../components/Dialogs';
 import { Markdown } from '../components/Markdown';
 import { loadSettings, saveSettings, useSettings } from '../lib/settings';
 import { getDraft, go, setDraft, takeStartPrompt } from '../route';
 import { editor, onAIEvent, useEditorUI } from './editor';
+import { clock, describeProgress, isBuilding, markSendFailed, markSending, trackBuildProgress, useBuildProgress, useElapsed } from './progress';
 import { getScene } from './Viewport';
 import { Glyph } from './icons';
 
@@ -116,6 +118,30 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
 
 // ---- messages -----------------------------------------------------------------------------
 
+/** Under the reply being written: what Claude is doing and for how long. */
+function LiveStatus() {
+  const p = useBuildProgress();
+  const on = isBuilding(p.phase);
+  useElapsed(p.startedAt, on);
+  const v = describeProgress(p);
+  return (
+    <div className={`live-status ${v.slow ? 'slow' : ''}`} role="status" aria-live="polite">
+      <div className="typing">
+        <span />
+        <span />
+        <span />
+      </div>
+      {on && (
+        <span className="live-status-text">
+          <b>{v.phase === 'building' ? v.title : v.phase === 'thinking' ? 'Planning' : v.phase === 'writing' ? 'Writing' : 'Sending'}</b>
+          {v.detail && <span> · {v.detail}</span>}
+        </span>
+      )}
+      {on && <span className="live-status-time">{clock(v.elapsed)}</span>}
+    </div>
+  );
+}
+
 const MessageView = memo(function MessageView({ msg, live, canUndo, onUndo }: { msg: ChatMessage; live: boolean; canUndo: boolean; onUndo: () => void }) {
   if (msg.role === 'user') {
     return (
@@ -145,13 +171,7 @@ const MessageView = memo(function MessageView({ msg, live, canUndo, onUndo }: { 
             <ToolChip key={p.id || i} part={p} pending={live} />
           ),
         )}
-        {live && (
-          <div className="typing">
-            <span />
-            <span />
-            <span />
-          </div>
-        )}
+        {live && <LiveStatus />}
         {!live && (
           <div className="msg-foot">
             {msg.model && <span className="msg-model">{msg.model}</span>}
@@ -260,6 +280,7 @@ export function AIPanel() {
       () => undefined,
     );
     void refreshStatus();
+    trackBuildProgress();
   }, [refreshStatus]);
 
   useEffect(() => {
@@ -398,9 +419,11 @@ export function AIPanel() {
     const skills = chosen;
     setChosen([]);
     setPickerOpen(false);
+    markSending();
     try {
       await api.askAI(projectId, { prompt, model: settings?.model, effort: settings?.effort || undefined, image, selection, skills });
     } catch (e) {
+      markSendFailed();
       setRunning(false);
       setError((e as Error).message);
       setInput(prompt);
@@ -496,6 +519,18 @@ export function AIPanel() {
             ↺
           </button>
         )}
+        <select
+          value={normalizeSpeed(settings?.speed)}
+          onChange={(e) => updateSettings({ speed: e.target.value as Speed })}
+          title={SPEEDS.find((x) => x.id === normalizeSpeed(settings?.speed))?.hint ?? 'Build speed'}
+          aria-label="Build speed"
+        >
+          {SPEEDS.map((x) => (
+            <option key={x.id} value={x.id}>
+              {(x.id === 'fast' ? '⚡ ' : '') + x.label}
+            </option>
+          ))}
+        </select>
         <select value={settings?.effort ?? ''} onChange={(e) => updateSettings({ effort: e.target.value })} title="Thinking effort">
           <option value="">Effort: auto</option>
           {settings?.efforts.map((e) => (

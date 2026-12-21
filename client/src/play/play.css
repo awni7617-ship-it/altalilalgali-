@@ -556,22 +556,105 @@ html.play-lock body {
 .idea:active {
   transform: scale(0.96);
 }
-.now-building {
+/* What the team is doing right now (while Claude works). */
+.build-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 11px 10px;
+  border-radius: 16px;
+  color: #fff;
+  overflow: hidden;
+  animation: play-in 0.18s ease-out;
+}
+.bb-main {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px;
-  border-radius: 14px;
-  color: #fff;
+  min-width: 0;
   text-align: left;
+  color: inherit;
+}
+.bb-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   min-width: 0;
 }
-.now-building .nb-text {
-  min-width: 0;
+.bb-text b {
+  font-size: 14px;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.bb-text small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.74);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bb-time {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
   font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.bb-stop {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(255, 90, 90, 0.18);
+  color: #ff9a9a;
+}
+.bb-stop:active {
+  transform: scale(0.94);
+}
+.bb-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.bb-track span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 35%;
+  border-radius: 3px;
+  background: var(--c, #ffe14d);
+  animation: bb-slide 1.5s ease-in-out infinite;
+}
+.build-bar.phase-building .bb-track span {
+  animation-duration: 0.9s;
+}
+.build-bar.slow .bb-time,
+.build-bar.slow .bb-text small {
+  color: #ffd27a;
+}
+.build-bar.slow .bb-time {
+  background: rgba(255, 170, 0, 0.22);
+}
+@keyframes bb-slide {
+  from {
+    left: -35%;
+  }
+  to {
+    left: 100%;
+  }
 }
 .spinner.small {
   width: 16px;
@@ -831,6 +914,36 @@ html.play-lock body {
   padding: 4px 12px 8px 18px;
   font: 600 17px var(--play-font);
 }
+.speed-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 14px 10px;
+  border-bottom: 1px solid var(--glass-line);
+}
+.speed-row small {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 12px;
+  line-height: 1.3;
+}
+.speed-seg {
+  display: flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.speed-seg button {
+  flex: 1;
+  min-height: 34px;
+  border-radius: 9px;
+  color: rgba(255, 255, 255, 0.75);
+  font: 600 13.5px var(--play-font);
+}
+.speed-seg button.on {
+  background: #ffe14d;
+  color: #1d2433;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
 .chip-btn {
   display: inline-flex;
   align-items: center;
@@ -1080,6 +1193,12 @@ html.play-lock body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .bb-track span {
+    animation: none;
+    left: 0;
+    width: 100%;
+    opacity: 0.5;
+  }
   .play *,
   .play *::before,
   .play *::after {

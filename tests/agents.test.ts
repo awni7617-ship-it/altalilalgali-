@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTemplate } from '../shared/templates';
 import { getService, Tx } from '../shared/doc';
-import { agentForClass, AGENTS, describeTool, jobsForChanges, jobSummary, playContext, splitIdeas } from '../shared/agents';
+import { agentForClass, AGENTS, describeTool, jobsForChanges, jobSummary, PLAY_REPLY_STYLE, playContext, splitIdeas } from '../shared/agents';
 
 test('every class has a bot', () => {
   assert.equal(agentForClass('Part'), 'builder');
@@ -87,5 +87,6 @@ test('ideas at the end of a reply become buttons', () => {
   const none = splitIdeas('No ideas here. Just text | with a pipe in the middle\nand more');
   assert.deepEqual(none.ideas, []);
   assert.match(playContext([1.4, 2, 3.6]), /\[1, 2, 4\]/);
-  assert.match(playContext(null), /IDEAS:/);
+  assert.doesNotMatch(playContext(null), /IDEAS:/);
+  assert.match(PLAY_REPLY_STYLE, /IDEAS:/);
 });
