@@ -22,9 +22,27 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
     ("Bolt: Building Obby · 3 steps · 24 new"), a running timer, and a stop button. While Claude is still
     planning it says so, and if something takes unusually long it tells you and offers to stop.
   - **Next-step ideas** after every build. Tap one and the team builds it.
+  - **You play as your own avatar.** Characters are made in Blender (see `blender/`): a blocky 15-part body
+    with idle, walk, run, jump, fall and fly animations, plus emotes (wave, cheer, dance, point, think, sit)
+    from the 😊 button. Your name floats over your head and you're at the top of the player list. The sky has
+    a sun, drifting clouds and stars at night.
   - Particles, fire, smoke and sparkles play live; your game's ScreenGuis show on top.
-  - The ⋯ menu has Put it on Roblox, Download, Make a thumbnail, Open in Studio, team chat and Undo.
+  - The ⋯ menu has Put it on Roblox, Download, Export for Blender, Make a thumbnail, Open in Studio, Your
+    avatar, team chat and Undo.
   - Works great on iPhone: add it to your Home Screen to use it full screen.
+- **Your avatar and Roblox account.** The **Avatar** page shows your character in 3D (drag to spin, try
+  emotes):
+  - **Sign in with Roblox** (self-hosted) and your real Roblox avatar comes with you: your body colors, your
+    headshot, and your actual 3D avatar, fitted onto the animated rig so it walks, jumps and dances. You can
+    also load any account's public avatar by @username. Zest only reads public avatar info and never asks for
+    your Roblox password.
+  - **Match my look with Claude:** upload a screenshot of your avatar (or press **Match my Roblox outfit**)
+    and Claude picks the closest skin, clothes, hair, hat and face.
+  - Or dress the character yourself: skin and body colors, shirt and sleeves, pants, shoes, hair, hats,
+    faces, glasses, and the name over your head.
+- **Blender.** The characters, accessories and every animation are built by a Blender script
+  (`blender/characters.py`), and **Export for Blender** (Play menu or the Studio ribbon) saves your game as a
+  `.glb` to open in Blender (File → Import → glTF 2.0) for modeling, lighting or animation.
 - **Studio-style editor.** 3D viewport, Explorer, Properties, Output, a ribbon (Home / Model / UI / View), move,
   scale and rotate tools with snapping, drag-to-place, copy/paste, group, anchor, lock, undo/redo, and a
   right-click Insert Object menu.
@@ -96,8 +114,13 @@ The same studio also runs as a claude.ai artifact, a page inside Claude. You don
   and **Design it for me** runs on your claude.ai plan.
 - **Download** gives you a `.zip` with the `.rbxlx` inside, because the artifact frame only saves some file types.
   Unzip it and open the `.rbxlx` in Roblox Studio.
-- **Not in the artifact:** Roblox sign-in, one-click publish to Roblox, and the MCP connector. A page inside
-  claude.ai can't reach Roblox or run a server, so use the self-hosted version below for those.
+- **Your Roblox account in the artifact:** link it by @username and display name (no password, ever) to put
+  your Roblox name over your head, and let Claude match your avatar from a screenshot. Loading your exact 3D
+  avatar needs the self-hosted app, because a page inside claude.ai can't reach roblox.com.
+- **Export for Blender** saves a `.zip` with the `.glb` inside (the artifact frame only saves some file types).
+- **Not in the artifact:** Roblox sign-in, loading your 3D avatar from Roblox, one-click publish to Roblox, and
+  the MCP connector. A page inside claude.ai can't reach Roblox or run a server, so use the self-hosted version
+  below for those.
 
 To rebuild the artifact from source:
 
@@ -167,6 +190,10 @@ computer.
 
 Only the owner account can get in. Everyone else is turned away, even if they find your link.
 
+Once you're signed in, Zest loads your avatar from Roblox's public avatar service (body colors, headshot and the
+3D avatar's mesh and textures) and you play as it. The files are cached in `data/avatar/`. Change your avatar
+on Roblox, then press **Refresh** on the Avatar page to get the new one.
+
 ## 5. Put your game on Roblox
 
 **Option A: download (always works).** Click **Download** (top right). In Roblox Studio use
@@ -228,6 +255,7 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 | Drag the world, pinch | Drag, mouse wheel | Look around, zoom |
 | Tap a part | Click a part | Point at it for your next message (`Esc` clears) |
 | ⋯ → Respawn | `R` | Back to the spawn |
+| 😊 button | 😊 button | Emotes: wave, cheer, dance, point, think, sit (moving stops them) |
 
 ## Thumbnail designer shortcuts
 
@@ -275,7 +303,7 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 
 ```bash
 npm run dev        # server + hot-reloading client on http://localhost:3000
-npm test           # .rbxlx round-trip, document, effects, skills and thumbnail tests
+npm test           # .rbxlx round-trip, document, effects, skills, thumbnail and avatar tests
 npm run typecheck
 ```
 
@@ -296,6 +324,12 @@ npm run typecheck
   `team.ts` (the five robot helpers, their jobs and speech bubbles), `effects.ts` (live particles),
   `chat.ts`, `usage.ts` and `PlayView.tsx` (the phone HUD). `shared/agents.ts` maps Claude's tool calls to the
   helper who does them, and adds the Play-mode instructions (short replies plus `IDEAS:` next steps).
+- Characters: `blender/characters.py` builds `client/src/play/models/characters.glb` (rig, body, hats,
+  hair, tools and 16 animations) with Blender's Python module: `pip install bpy`, then `npm run build:models`.
+  `client/src/play/rig.ts` loads it and plays the clips; `avatar.ts` dresses you and the five helpers.
+- Your avatar: `shared/avatar.ts` (the look, the Roblox link, the picture-matching prompt), `server/roblox.ts`
+  (public avatar info and 3D files from Roblox, cached in `data/avatar/`, served at `/api/roblox/...`),
+  `client/src/play/fit.ts` (cuts a whole-body .obj into the rig's 15 parts) and `client/src/pages/AvatarPage.tsx`.
 - Usage: the server reads Claude Code's `rate_limit_event` messages and serves them at `GET /api/claude/usage`.
 - `shared/thumbs.ts` (design model, templates, Claude's design guide) and `client/src/thumbs/` (the designer,
   its 2D renderer and the Claude "design it" call). On the server, Claude's one-shot replies come from

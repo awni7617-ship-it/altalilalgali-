@@ -5,9 +5,10 @@ import { cloneInst, descendants, getService, isAncestor, pathOf, uniqueName } fr
 import { boundsOf, partsUnder, transformPart } from '@shared/geometry';
 import { exportModel, exportPlace } from '@shared/rbxlx';
 import type { Doc, Inst, PropValue } from '@shared/types';
-import { fileBase, saveTextFile } from '../lib/files';
+import { fileBase, saveFile, saveTextFile } from '../lib/files';
 import { ls } from '../lib/ls';
 import { editor, useEditorUI } from './editor';
+import type { StudioScene } from './engine/scene';
 
 const ui = () => useEditorUI.getState();
 const sel = () => ui().selection;
@@ -267,6 +268,22 @@ export async function downloadPlace(): Promise<void> {
   const r = await saveTextFile(`${name}.rbxlx`, exportPlace(editor.doc));
   if (r.outcome === 'saved') ui().log('info', `Saved ${r.savedAs} — unzip it, open ${name}.rbxlx in Roblox Studio (File > Open from File), then File > Publish to Roblox.`);
   else if (r.outcome !== 'declined') ui().log('warn', r.message ?? 'The file could not be saved.');
+}
+
+/** The game as a .glb to open in Blender (File > Import > glTF 2.0). */
+export async function downloadGlb(view: StudioScene | undefined): Promise<void> {
+  const meta = ui().meta;
+  if (!meta || !view) return;
+  try {
+    const blob = await view.exportGlb();
+    const name = fileBase(meta.name);
+    const r = await saveFile(`${name}.glb`, blob);
+    if (r.outcome === 'saved')
+      ui().log('info', `Saved ${r.savedAs}${r.savedAs.endsWith('.zip') ? ' (unzip it first)' : ''}. In Blender: File > Import > glTF 2.0 (.glb). One unit is one stud.`);
+    else if (r.outcome !== 'declined') ui().log('warn', r.message ?? 'The file could not be saved.');
+  } catch (e) {
+    ui().log('error', `Couldn’t export for Blender: ${(e as Error).message}`);
+  }
 }
 
 export function selectAll() {

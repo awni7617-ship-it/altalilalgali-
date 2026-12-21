@@ -94,7 +94,7 @@ class Bot {
   private bubbleW = -1;
 
   constructor(readonly def: AgentDef, scene: THREE.Scene, labels: HTMLElement) {
-    this.avatar = new BotAvatar(def.color);
+    this.avatar = new BotAvatar(def);
     scene.add(this.avatar.root);
     const color = new THREE.Color(def.color);
     this.beam = new THREE.Mesh(
@@ -503,8 +503,10 @@ export class Team {
 
   private celebrate() {
     const at = this.player.pos.clone().add(new THREE.Vector3(0, 3, 0));
+    let i = 0;
     for (const b of this.bots.values()) {
       this.sparkles.burst(b.pos.clone().add(new THREE.Vector3(0, 2, 0)), new THREE.Color(b.def.color), 14, 1.5, 7, 9);
+      b.avatar.celebrate(i++ % 2 === 1);
     }
     this.sparkles.burst(at, new THREE.Color('#ffe14d'), 40, 3, 12, 14);
     this.player.wave = 1.6;
@@ -615,7 +617,7 @@ export class Team {
     bot.avatar.root.position.copy(bot.pos);
     bot.avatar.root.rotation.set(0, bot.heading, 0);
     const working = bot.phase === 'work' ? 1 : 0;
-    bot.avatar.animate(dt, bot.vel, working, !!bot.bubble && now < bot.bubbleUntil);
+    bot.avatar.animate(dt, bot.vel, working, !!bot.bubble && now < bot.bubbleUntil, bot.status === 'thinking');
     bot.avatar.root.updateMatrixWorld();
 
     // Build beam from the tool to the work, and a glow where it lands.

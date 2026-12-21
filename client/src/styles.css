@@ -662,7 +662,27 @@ select {
   border-left: 1px solid var(--line);
   margin-left: 4px;
 }
-.user-chip img,
+.user-me {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 3px;
+  border-radius: 12px;
+  color: var(--text);
+  font-size: 13.5px;
+  max-width: 180px;
+}
+.user-me span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-me:hover {
+  background: var(--bg2);
+}
+.user-me .you-pic {
+  border-radius: 8px;
+}
 .avatar-letter {
   width: 28px;
   height: 28px;
@@ -2339,4 +2359,54 @@ select {
 .storage-note b {
   color: var(--text2);
   font-weight: 600;
+}
+
+/* Your picture (headshot from Roblox, or an initial on your skin color). */
+.you-pic {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 9px;
+  object-fit: cover;
+  background: #3a4256;
+  color: rgba(0, 0, 0, 0.6);
+  font-weight: 800;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+img.you-pic {
+  background: linear-gradient(#5aa6ff, #2f6fd6);
+}
+
+/* Home: the nudge to link your Roblox account. */
+.link-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 22px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: linear-gradient(100deg, rgba(59, 156, 255, 0.16), rgba(59, 156, 255, 0.05));
+  border: 1px solid rgba(59, 156, 255, 0.35);
+}
+.link-card .you-pic {
+  border-radius: 12px;
+}
+.link-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+}
+.link-card-text b {
+  font-size: 15px;
+}
+@media (max-width: 560px) {
+  .link-card {
+    flex-wrap: wrap;
+  }
+  .link-card .btn.primary {
+    flex: 1;
+  }
 }

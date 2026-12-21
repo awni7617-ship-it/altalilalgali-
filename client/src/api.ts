@@ -1,3 +1,4 @@
+import type { RobloxAvatarInfo } from '@shared/avatar';
 import type { Speed } from '@shared/livebuild';
 import type { ChatMessage, ProjectMeta } from '@shared/types';
 import type { SkillPrefs } from '@shared/skills';
@@ -136,6 +137,8 @@ const serverApi = {
   kvList: (prefix: string) => req<KvEntry[]>('GET', `/api/kv?prefix=${encodeURIComponent(prefix)}`),
   connector: () => req<{ url: string; claudeCode: string; desktopConfig: unknown }>('GET', '/api/connector'),
   rotateConnector: () => req<{ url: string }>('POST', '/api/connector/rotate'),
+  /** Your Roblox avatar (signed-in account, or any account by @username): public info only. */
+  robloxAvatar: (body: { username?: string; refresh?: boolean }) => req<RobloxAvatarInfo>('POST', '/api/roblox/avatar', body),
 };
 
 export type ServerApi = typeof serverApi;

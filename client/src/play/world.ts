@@ -8,7 +8,10 @@ import { boundsOf, partsUnder } from '@shared/geometry';
 import { api } from '../api';
 import { editor, onAIEvent, onAIPatch, useEditorUI } from '../studio/editor';
 import { StudioScene } from '../studio/engine/scene';
+import { tagName } from '@shared/avatar';
+import { loadAvatar, useAvatar } from '../lib/avatar';
 import { lookFor } from './avatar';
+import { loadAvatarParts } from './avatarModel';
 import { Effects } from './effects';
 import { input, Player } from './player';
 import { Team } from './team';
@@ -38,6 +41,8 @@ export class PlayWorld {
   private host: HTMLElement;
   private alive = true;
   private frame = 0;
+  private name: string;
+  private modelKey = '';
 
   constructor(host: HTMLElement, opts: { name: string }) {
     this.host = host;
@@ -58,8 +63,13 @@ export class PlayWorld {
     this.tag.textContent = opts.name;
     this.labels.appendChild(this.tag);
 
+    this.name = opts.name;
     this.player = new Player(this.view, lookFor(opts.name));
     this.team = new Team(this.view, this.labels, this.player);
+    // You look like your avatar (Avatar page), and change the moment it does.
+    this.applyAvatar();
+    void loadAvatar();
+    this.disposers.push(useAvatar.subscribe((s, prev) => s.prefs !== prev.prefs || s.loaded !== prev.loaded ? this.applyAvatar() : undefined));
     this.effects = new Effects(this.view, phone);
 
     this.sel = new THREE.LineSegments(BOX_EDGES, new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.95 }));
@@ -177,8 +187,31 @@ export class PlayWorld {
     this.team.gather(true);
   }
 
+  private applyAvatar() {
+    const { prefs, loaded, saved } = useAvatar.getState();
+    this.tag.textContent = tagName(prefs, this.name);
+    if (!loaded) return;
+    this.player.avatar.setLook(saved ? prefs.look : lookFor(this.name));
+    const model = prefs.use3d ? prefs.model : null;
+    const want = model ? `${model.base}${model.obj}${model.at}` : '';
+    if (want === this.modelKey) return;
+    this.modelKey = want;
+    if (!model) {
+      this.player.avatar.useAvatar(null);
+      return;
+    }
+    loadAvatarParts(model)
+      .then((parts) => {
+        if (this.alive && this.modelKey === want) this.player.avatar.useAvatar(parts);
+      })
+      .catch((e: Error) => {
+        console.warn('[avatar] 3D avatar didn’t load:', e.message);
+        if (this.alive && this.modelKey === want) this.player.avatar.useAvatar(null);
+      });
+  }
+
   private placeTag(w: number, h: number) {
-    const v = this.player.pos.clone().add(new THREE.Vector3(0, 3.6, 0)).project(this.view.camera);
+    const v = this.player.pos.clone().add(new THREE.Vector3(0, 3.8, 0)).project(this.view.camera);
     const show = v.z < 1 && Math.abs(v.x) < 1.2 && Math.abs(v.y) < 1.2;
     this.tag.style.display = show ? '' : 'none';
     if (show) this.tag.style.transform = `translate3d(${(((v.x + 1) / 2) * w).toFixed(1)}px, ${(((1 - v.y) / 2) * h).toFixed(1)}px, 0)`;

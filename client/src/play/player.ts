@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import { getService } from '@shared/doc';
 import { editor } from '../studio/editor';
 import type { StudioScene } from '../studio/engine/scene';
-import { PlayerAvatar, type PlayerLook } from './avatar';
+import { PlayerAvatar } from './avatar';
+import type { Look } from './rig';
 
 const RADIUS = 1.1;
 const HEIGHT = 5;
@@ -50,7 +51,7 @@ export class Player {
   private off: () => void;
   private collideTimer?: ReturnType<typeof setTimeout>;
 
-  constructor(private view: StudioScene, look: PlayerLook) {
+  constructor(private view: StudioScene, look: Look) {
     this.avatar = new PlayerAvatar(look);
     view.scene.add(this.avatar.root);
     // Rebuild collisions when the place changes (Claude is building around you).
@@ -64,6 +65,7 @@ export class Player {
     this.off();
     clearTimeout(this.collideTimer);
     this.view.scene.remove(this.avatar.root);
+    this.avatar.dispose();
   }
 
   /** Put the character on the SpawnLocation (or the middle of the map). */

@@ -9,7 +9,8 @@ import { normalizeSkillPrefs } from '../shared/skills';
 import { normalizeSpeed } from '../shared/livebuild';
 import { cloneInst, Tx } from '../shared/doc';
 import { authRouter, getUser, requireUser } from './auth';
-import { canPublish, HOST, INTERNAL_MCP_TOKEN, IS_PROD, PORT, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin } from './config';
+import { canPublish, DATA_DIR, HOST, INTERNAL_MCP_TOKEN, IS_PROD, PORT, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin } from './config';
+import { isUserId, RobloxAvatars } from './roblox';
 import { askOnce, claudeStatus, EFFORTS, getUsage, isRunning, MODELS, startRun, stopAll, stopRun } from './claude';
 import { publishProject } from './publish';
 import { attachRealtime, broadcast, serverPatch } from './realtime';
@@ -325,6 +326,35 @@ api.put('/kv/:key', (req, res) => {
 api.delete('/kv/:key', (req, res) => {
   kvDel(String(req.params.key));
   res.json({ ok: true });
+});
+
+// Your Roblox avatar: the signed-in account's, or any account by @username (public info only).
+const avatars = new RobloxAvatars({ dir: path.join(DATA_DIR, 'avatar'), fileBase: '/api/roblox/file/' });
+
+api.post('/roblox/avatar', async (req, res) => {
+  const user = getUser(req)!;
+  const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+  try {
+    let link;
+    if (username) link = await avatars.lookup(username);
+    else if (!user.local && isUserId(user.userId)) link = await avatars.user(user.userId, 'signin');
+    else throw new Error('Type your Roblox username (you signed in without Roblox).');
+    res.json(await avatars.avatar(link, req.body?.refresh === true));
+  } catch (e) {
+    const msg = (e as Error).message;
+    res.status(400).json({ error: /fetch failed|ENOTFOUND|EAI_AGAIN|timeout/i.test(msg) ? 'Couldn’t reach Roblox from this computer. Check the internet connection.' : msg });
+  }
+});
+
+api.get('/roblox/file/:userId/:name', (req, res) => {
+  const f = avatars.file(String(req.params.userId), String(req.params.name));
+  if (!f) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  res.setHeader('Content-Type', f.type);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.sendFile(f.path);
 });
 
 api.get('/connector', (_req, res) => {

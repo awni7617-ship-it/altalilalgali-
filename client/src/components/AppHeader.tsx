@@ -6,6 +6,7 @@ import { Glyph } from '../studio/icons';
 
 const TABS = [
   { to: '/', label: 'Games', icon: 'home' as const, match: (p: string) => p === '/' },
+  { to: '/avatar', label: 'Avatar', icon: 'user' as const, match: (p: string) => p.startsWith('/avatar') },
   { to: '/thumbnails', label: 'Thumbnails', icon: 'image' as const, match: (p: string) => p.startsWith('/thumbnails') },
   { to: '/settings', label: 'Settings', icon: 'settings' as const, match: (p: string) => p.startsWith('/settings') },
 ];

@@ -1,6 +1,18 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import fs from 'node:fs/promises';
 import path from 'node:path';
+
+/** `import data from './x.glb?b64'`: the file as a base64 string, inside the bundle (the artifact can't fetch it). */
+const base64Files = {
+  name: 'base64-files',
+  enforce: 'pre' as const,
+  async load(id: string) {
+    if (!id.endsWith('?b64')) return null;
+    const data = await fs.readFile(id.slice(0, -4));
+    return `export default ${JSON.stringify(data.toString('base64'))};`;
+  },
+};
 
 // `vite build --mode artifact` builds the claude.ai artifact (no server; see client/src/local)
 // into dist/artifact.
@@ -9,7 +21,7 @@ export default defineConfig(({ mode }) => {
   return {
     root: path.resolve(import.meta.dirname, 'client'),
     base: artifact ? './' : '/',
-    plugins: [react()],
+    plugins: [react(), base64Files],
     define: { __ARTIFACT__: JSON.stringify(artifact) },
     resolve: {
       alias: { '@shared': path.resolve(import.meta.dirname, 'shared') },

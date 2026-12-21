@@ -13,7 +13,7 @@ export function Login({ auth, onLocal }: { auth: AuthStatus; onLocal: () => void
       <div className="login-card">
         <div className="login-logo">Z</div>
         <h1>Zest Studio</h1>
-        <p className="tagline">Your personal AI game studio for Roblox. Build with Claude, download the place, publish it to Roblox.</p>
+        <p className="tagline">Your personal AI game studio for Roblox. Sign in with Roblox and play your games as your own avatar while Claude builds them, then download or publish to Roblox.</p>
 
         {(error || err) && <div className="notice err">{error || err}</div>}
 

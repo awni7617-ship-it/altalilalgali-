@@ -6,6 +6,7 @@
 //   /studio/<id>/thumbnails    #thumbs-<id>
 //   /settings, /settings/<tab> #prefs, #prefs-<tab>   (claude.ai keeps #settings for itself)
 //   /thumbnails                #thumbnails
+//   /avatar                    #avatar
 
 import { setStartPrompt, takeStartPromptLocal } from './local/api';
 
@@ -15,6 +16,7 @@ const HASH_TO_PATH: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^#thumbs-([\w-]+)$/, (m) => `/studio/${m[1]}/thumbnails`],
   [/^#prefs(?:-([a-z]+))?$/, (m) => (m[1] ? `/settings/${m[1]}` : '/settings')],
   [/^#thumbnails$/, () => '/thumbnails'],
+  [/^#avatar$/, () => '/avatar'],
 ];
 
 const PATH_TO_HASH: [RegExp, (m: RegExpExecArray) => string][] = [
@@ -24,6 +26,7 @@ const PATH_TO_HASH: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^\/settings\/([a-z]+)/, (m) => `prefs-${m[1]}`],
   [/^\/settings\/?$/, () => 'prefs'],
   [/^\/thumbnails\/?$/, () => 'thumbnails'],
+  [/^\/avatar\/?$/, () => 'avatar'],
 ];
 
 export function currentPath(): string {

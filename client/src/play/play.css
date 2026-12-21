@@ -81,13 +81,14 @@ html.play-lock body {
   top: 0;
   will-change: transform;
 }
+/* Your name over your head: bold white letters with a dark edge, readable on any sky. */
 .player-tag {
-  font: 600 12px var(--play-font);
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.45);
+  font: 800 14px/1 var(--play-font);
+  letter-spacing: 0.01em;
+  color: #fff;
   white-space: nowrap;
   translate: -50% -100%;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.85), 0 1px 0 rgba(0, 0, 0, 0.9), 1px 0 0 rgba(0, 0, 0, 0.6), -1px 0 0 rgba(0, 0, 0, 0.6);
 }
 .bot-label > * {
   position: absolute;
@@ -382,6 +383,50 @@ html.play-lock body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.roster-row.you {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px 12px 4px 4px;
+  margin-bottom: 2px;
+}
+/* ---- emotes ---------------------------------------------------------------------------------- */
+
+.icon-round.on {
+  background: rgba(255, 255, 255, 0.26);
+}
+.emote-tray {
+  position: absolute;
+  z-index: 46;
+  top: calc(var(--sat) + 56px);
+  right: calc(var(--sar) + 10px);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 8px;
+  border-radius: 18px;
+  background: rgba(22, 24, 32, 0.9);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  animation: play-in 0.16s ease-out;
+}
+.emote {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 74px;
+  padding: 9px 6px 8px;
+  border-radius: 13px;
+  color: #fff;
+  font: 600 12px var(--play-font);
+  background: rgba(255, 255, 255, 0.06);
+}
+.emote:active,
+.emote:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.emote-icon {
+  font-size: 24px;
+  line-height: 1;
 }
 .roster-row.working .roster-text small,
 .roster-row.moving .roster-text small,

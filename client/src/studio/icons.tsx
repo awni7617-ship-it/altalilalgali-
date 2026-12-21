@@ -165,6 +165,7 @@ export const ToolGlyph = {
   up: T(<path d="m6 15 6-6 6 6" />),
   down: T(<path d="m6 9 6 6 6-6" />),
   wand: T(<><path d="m4 20 11-11M14 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1ZM19 11l.6 1.2 1.2.6-1.2.6L19 15l-.6-1.6-1.2-.6 1.2-.6Z" /></>),
+  user: T(<><rect x="8" y="3" width="8" height="7" rx="1.6" /><path d="M5 21v-5.5A3.5 3.5 0 0 1 8.5 12h7a3.5 3.5 0 0 1 3.5 3.5V21" /></>),
 };
 
 export type GlyphName = keyof typeof ToolGlyph;

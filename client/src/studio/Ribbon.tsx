@@ -5,6 +5,7 @@ import type { PropValue } from '@shared/types';
 import {
   copySelection,
   cutSelection,
+  downloadGlb,
   downloadPlace,
   duplicateSelection,
   exportSelectionModel,
@@ -327,6 +328,7 @@ export function Ribbon({ onPublish }: { onPublish: () => void }) {
   const file = (
     <Group label="Roblox">
       <Btn glyph="download" label="Download" onClick={downloadPlace} title="Download .rbxlx to open in Roblox Studio" />
+      <Btn glyph="shape" label="Blender" onClick={() => void downloadGlb(getScene())} title="Export the parts as .glb to open in Blender" />
       <Btn glyph="publish" label="Publish" onClick={onPublish} title="Publish straight to a Roblox place" />
     </Group>
   );

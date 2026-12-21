@@ -7,7 +7,7 @@ import { AGENTS, agentDef, describeTool, splitIdeas, type AgentId } from '@share
 import type { ChatMessage } from '@shared/types';
 import type { AuthStatus } from '../api';
 import { Markdown } from '../components/Markdown';
-import { downloadPlace } from '../studio/actions';
+import { downloadGlb, downloadPlace } from '../studio/actions';
 import { editor, useEditorUI } from '../studio/editor';
 import { GuiOverlay } from '../studio/GuiOverlay';
 import { Glyph } from '../studio/icons';
@@ -22,6 +22,11 @@ import { useTeam } from './team';
 import { headline, resetText, usageRows, useUsage, watchUsage } from './usage';
 import { input } from './player';
 import { isPhone, PlayWorld, usePlaySel } from './world';
+import { EMOTES } from './avatar';
+import type { ClipName } from './rig';
+import { tagName } from '@shared/avatar';
+import { useAvatar } from '../lib/avatar';
+import { YouPic } from '../components/YouPic';
 import './play.css';
 
 // ---- little pieces ---------------------------------------------------------------------------
@@ -151,11 +156,21 @@ function UsageCard() {
 
 // ---- team roster (left) -------------------------------------------------------------------------
 
-function Roster() {
+function Roster({ you, onYou }: { you: string; onYou: () => void }) {
   const bots = useTeam((s) => s.bots);
   const [open, setOpen] = useState<AgentId | null>(null);
+  const avatar = useAvatar((s) => s.prefs);
   return (
     <div className="hud-card roster">
+      <button className="roster-row you" onClick={onYou} title="Your avatar">
+        <YouPic size={32} fallback={you} />
+        <span className="roster-text">
+          <b>
+            {tagName(avatar, you)} <i>you</i>
+          </b>
+          <small>{avatar.roblox ? `@${avatar.roblox.name}` : 'Change your avatar'}</small>
+        </span>
+      </button>
       {AGENTS.map((a) => {
         const b = bots[a.id];
         const busy = b.status !== 'idle';
@@ -232,6 +247,47 @@ function Joystick() {
         </div>
       )}
     </div>
+  );
+}
+
+const Smile = () => (
+  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2.2" />
+    <circle cx="9" cy="10" r="1.4" fill="currentColor" />
+    <circle cx="15" cy="10" r="1.4" fill="currentColor" />
+    <path d="M8 14.2c1.1 1.5 2.4 2.2 4 2.2s2.9-.7 4-2.2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+  </svg>
+);
+
+const EMOTE_ICONS: Record<string, string> = { Wave: '👋', Cheer: '🙌', Dance: '🕺', Point: '👉', Think: '🤔', Sit: '🪑' };
+
+/** Emotes: tap one and your character does it (moving stops it). */
+function EmoteTray({ onPick, onClose }: { onPick: (clip: ClipName) => void; onClose: () => void }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose]);
+  return (
+    <>
+      <div className="menu-scrim" onClick={onClose} />
+      <div className="emote-tray glass" role="menu" aria-label="Emotes">
+        {EMOTES.map((e) => (
+          <button
+            key={e.clip}
+            role="menuitem"
+            className="emote"
+            onClick={() => {
+              onPick(e.clip);
+              onClose();
+            }}
+          >
+            <span className="emote-icon">{EMOTE_ICONS[e.clip] ?? '★'}</span>
+            {e.label}
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -569,6 +625,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   const [sheet, setSheet] = useState(false);
   const [menu, setMenu] = useState(false);
   const [roblox, setRoblox] = useState(false);
+  const [emotes, setEmotes] = useState(false);
   const [typing, setTyping] = useState(false);
   const [queued, setQueued] = useState<string | null>(null);
   const [hint, setHint] = useState(true);
@@ -675,11 +732,13 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   const menuItems = [
     { icon: 'upload' as const, label: 'Put it on Roblox', sub: 'Download the place file or publish', on: () => setRoblox(true) },
     { icon: 'download' as const, label: 'Download game', sub: '.rbxlx for Roblox Studio', on: () => void downloadPlace() },
+    { icon: 'shape' as const, label: 'Export for Blender', sub: '.glb of every part, to model and animate', on: () => void downloadGlb(world.current?.view) },
     { icon: 'image' as const, label: 'Make a thumbnail', sub: 'Titles and stickers over a shot', on: () => navigate(`/studio/${projectId}/thumbnails`) },
     { icon: 'edit' as const, label: 'Open in Studio', sub: 'Edit parts and scripts by hand', on: () => navigate(`/studio/${projectId}`) },
     { icon: 'chat' as const, label: 'Team chat', on: () => setSheet(true) },
     { icon: 'plus' as const, label: 'New chat', sub: 'The team forgets this talk; the game stays', on: () => void newChat() },
     { icon: 'focus' as const, label: 'Respawn', sub: 'Back to the spawn point', on: () => world.current?.respawn() },
+    { icon: 'user' as const, label: 'Your avatar', sub: 'Your look, Roblox account and name tag', on: () => navigate('/avatar') },
     { icon: 'settings' as const, label: 'Settings', sub: 'Model, skills and more', on: () => navigate('/settings') },
     { icon: 'home' as const, label: 'All games', on: () => navigate('/') },
   ];
@@ -709,6 +768,9 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
             <Glyph name="edit" size={15} /> Studio
           </button>
         )}
+        <button className={`icon-round glass ${emotes ? 'on' : ''}`} onClick={() => setEmotes(!emotes)} aria-label="Emotes" aria-expanded={emotes}>
+          <Smile />
+        </button>
         <button className="pill-btn glass accent" onClick={() => setRoblox(true)}>
           <Glyph name="upload" size={15} /> {phone ? 'Roblox' : 'Put on Roblox'}
         </button>
@@ -720,7 +782,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
       {/* left: usage + team */}
       <div className="play-left">
         <UsageCard />
-        <Roster />
+        <Roster you={name} onYou={() => navigate('/avatar')} />
       </div>
 
       {conn === 'connecting' && (
@@ -791,6 +853,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
 
       {sheet && <ChatSheet onClose={() => setSheet(false)} />}
       {menu && <Menu items={menuItems} onClose={() => setMenu(false)} />}
+      {emotes && <EmoteTray onPick={(c) => world.current?.player.avatar.emote(c)} onClose={() => setEmotes(false)} />}
       {roblox && <RobloxDialog onClose={() => setRoblox(false)} />}
     </div>
   );

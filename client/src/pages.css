@@ -2114,6 +2114,7 @@ html.play-lock body {
   .dash-head .page-tabs,
   .dash-head .brand-name,
   .dash-head .user-chip > span,
+  .dash-head .user-me > span,
   .dash-head .top-btn,
   .dash-head .save-state {
     display: none;

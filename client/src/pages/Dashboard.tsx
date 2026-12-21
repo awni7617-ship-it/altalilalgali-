@@ -8,6 +8,10 @@ import { fileBase, saveTextFile } from '../lib/files';
 import { storageKind, store } from '../local/store';
 import { getDraft, setDraft } from '../route';
 import { Glyph } from '../studio/icons';
+import { YouPic } from '../components/YouPic';
+import { ls } from '../lib/ls';
+import { loadAvatar, useAvatar } from '../lib/avatar';
+import { tagName } from '@shared/avatar';
 import { BotFace } from '../play/BotFace';
 import { AGENTS } from '@shared/agents';
 import { exportPlace } from '@shared/rbxlx';
@@ -39,6 +43,10 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [templates, setTemplates] = useState<{ id: string; name: string; desc: string }[]>([]);
   const [claude, setClaude] = useState<ClaudeStatus | null>(null);
+  const avatar = useAvatar((s) => s.prefs);
+  const avatarLoaded = useAvatar((s) => s.loaded);
+  const [linkHidden, setLinkHidden] = useState(() => ls.get('zest.linkHidden') === '1');
+  useEffect(() => void loadAvatar(), []);
   const [prompt, setPromptState] = useState(() => getDraft('dash'));
   const setPrompt = (v: string) => {
     setPromptState(v);
@@ -125,10 +133,12 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
             <Glyph name="link" size={15} /> Connector
           </button>
         )}
-        {!__ARTIFACT__ && <div className="user-chip">
-          {auth.user?.avatar ? <img src={auth.user.avatar} alt="" /> : <span className="avatar-letter">{(auth.user?.displayName ?? '?')[0]}</span>}
-          <span>{auth.user?.displayName}</span>
-          <button
+        <div className="user-chip">
+          <button className="user-me" onClick={() => navigate('/avatar')} title="Your avatar">
+            <YouPic size={28} fallback={auth.user?.displayName ?? ''} />
+            <span>{tagName(avatar, auth.user?.displayName ?? 'You')}</span>
+          </button>
+          {!__ARTIFACT__ && <button
             className="icon-btn"
             title="Sign out"
             onClick={async () => {
@@ -137,8 +147,8 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
             }}
           >
             <Glyph name="logout" size={15} />
-          </button>
-        </div>}
+          </button>}
+        </div>
       </AppHeader>
 
       <main className="dash-main">
@@ -218,6 +228,30 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
           )}
           {error && <div className="notice err">{error}</div>}
         </section>
+
+        {avatarLoaded && !avatar.roblox && !linkHidden && (
+          <section className="link-card">
+            <YouPic size={46} fallback={auth.user?.displayName ?? ''} />
+            <div className="link-card-text">
+              <b>Link your Roblox account</b>
+              <span className="muted">{__ARTIFACT__ ? 'Your Roblox name over your head, and Claude can match your avatar from a screenshot.' : 'Play your games as your own Roblox avatar, with your name over your head.'}</span>
+            </div>
+            <button className="btn primary" onClick={() => navigate('/avatar')}>
+              Link account
+            </button>
+            <button
+              className="icon-btn"
+              aria-label="Not now"
+              title="Not now"
+              onClick={() => {
+                ls.set('zest.linkHidden', '1');
+                setLinkHidden(true);
+              }}
+            >
+              <Glyph name="close" size={14} />
+            </button>
+          </section>
+        )}
 
         <section>
           <div className="sec-head">

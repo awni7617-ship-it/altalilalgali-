@@ -4,12 +4,14 @@ import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { DialogHost } from './components/Dialogs';
 import { currentPath, go, ROUTE_EVENT } from './route';
+import { autoLinkRoblox } from './lib/avatar';
 
 // The studio pulls in three.js and CodeMirror — load it only when a game is opened.
 const Studio = lazy(() => import('./studio/Studio').then((m) => ({ default: m.Studio })));
 const PlayView = lazy(() => import('./play/PlayView').then((m) => ({ default: m.PlayView })));
 const SettingsPage = lazy(() => import('./pages/Settings').then((m) => ({ default: m.SettingsPage })));
 const ThumbnailGallery = lazy(() => import('./pages/ThumbnailGallery').then((m) => ({ default: m.ThumbnailGallery })));
+const AvatarPage = lazy(() => import('./pages/AvatarPage').then((m) => ({ default: m.AvatarPage })));
 
 const Loading = ({ text }: { text?: string }) => (
   <div className="boot">
@@ -76,6 +78,11 @@ function Routes() {
     return () => document.removeEventListener('click', onClick);
   }, [navigate]);
 
+  // Signed in with Roblox: your avatar comes along (once; the Avatar page can refresh it).
+  useEffect(() => {
+    if (auth?.user) void autoLinkRoblox(auth.user);
+  }, [auth?.user]);
+
   useEffect(() => {
     if (!auth) return;
     if (!auth.user && path !== '/login') navigate('/login');
@@ -109,6 +116,12 @@ function Routes() {
     return (
       <Suspense fallback={<Loading />}>
         <SettingsPage auth={auth} path={path} navigate={navigate} />
+      </Suspense>
+    );
+  if (path.startsWith('/avatar'))
+    return (
+      <Suspense fallback={<Loading text="Getting your avatar…" />}>
+        <AvatarPage auth={auth} path={path} navigate={navigate} />
       </Suspense>
     );
   if (path.startsWith('/thumbnails'))

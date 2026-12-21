@@ -15,6 +15,39 @@ import { acquireMaterial, materialKey, overlayTexture, releaseMaterial } from '.
 
 const D2R = Math.PI / 180;
 
+/** The sky: a gradient with a sun disc and glow, soft drifting clouds, and stars at night. */
+const SKY_FRAGMENT = `
+uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 cloudCol;
+uniform float cover; uniform float sunShown; uniform float stars; uniform float time;
+varying vec3 vDir;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+float fbm(vec2 p){ float v = 0.0; float a = 0.5; for (int i = 0; i < 5; i++){ v += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return v; }
+void main(){
+  vec3 d = normalize(vDir);
+  float h = d.y;
+  vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.55)) : mix(horizon, bottom, pow(-h, 0.4));
+  float sd = max(dot(d, sunDir), 0.0);
+  c += sunCol * (pow(sd, 90.0) * 0.45 + pow(sd, 6.0) * 0.07) * sunShown;
+  if (stars > 0.01 && h > 0.0) {
+    vec2 sp = d.xz / (h + 0.35) * 220.0;
+    c += vec3(step(0.9965, hash(floor(sp)))) * stars * smoothstep(0.02, 0.3, h);
+  }
+  c = mix(c, sunCol * 1.25 + 0.25, smoothstep(0.99935, 0.99965, sd) * sunShown);
+  if (h > 0.0 && cover > 0.0) {
+    vec2 uv = d.xz / (h + 0.1) * 1.8 + vec2(time * 0.012, time * 0.005);
+    float n = fbm(uv);
+    float m = smoothstep(0.92 - cover, 1.06 - cover, n) * smoothstep(0.0, 0.12, h);
+    float lit = fbm(uv - sunDir.xz * 0.12);
+    vec3 cc = mix(cloudCol, cloudCol * vec3(0.72, 0.76, 0.84), clamp((lit - n) * 4.0 + 0.35, 0.0, 1.0));
+    cc += sunCol * pow(sd, 5.0) * 0.3 * sunShown;
+    c = mix(c, cc, m * 0.94);
+  }
+  gl_FragColor = vec4(c, 1.0);
+  #include <colorspace_fragment>
+}`;
+
 // ---- shared geometries ----------------------------------------------------------------------
 function wedgeGeometry(): THREE.BufferGeometry {
   const A = [-0.5, -0.5, -0.5], B = [0.5, -0.5, -0.5], C = [0.5, -0.5, 0.5], D = [-0.5, -0.5, 0.5];
@@ -163,10 +196,20 @@ export class StudioScene {
         side: THREE.BackSide,
         depthWrite: false,
         fog: false,
-        uniforms: { top: { value: new THREE.Color(0x4a90d9) }, horizon: { value: new THREE.Color(0xcfe4f7) }, bottom: { value: new THREE.Color(0x8aa0b4) } },
+        uniforms: {
+          top: { value: new THREE.Color(0x4a90d9) },
+          horizon: { value: new THREE.Color(0xcfe4f7) },
+          bottom: { value: new THREE.Color(0x8aa0b4) },
+          sunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() },
+          sunCol: { value: new THREE.Color(1, 0.95, 0.85) },
+          cloudCol: { value: new THREE.Color(1, 1, 1) },
+          cover: { value: 0.42 },
+          sunShown: { value: 1 },
+          stars: { value: 0 },
+          time: { value: 0 },
+        },
         vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader:
-          'uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; varying vec3 vDir;\nvoid main(){ float h = vDir.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.55)) : mix(horizon, bottom, pow(-h, 0.4)); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}',
+        fragmentShader: SKY_FRAGMENT,
         toneMapped: false,
       }),
     );
@@ -256,7 +299,11 @@ export class StudioScene {
     const dt = Math.min(0.05, (now - this.lastT) / 1000);
     this.lastT = now;
     let animate = false;
-    if (this.tick) animate = this.tick(dt);
+    if (this.tick) {
+      animate = this.tick(dt);
+      // Clouds drift while you play (the editor only redraws on changes, so they hold still there).
+      (this.sky.material as THREE.ShaderMaterial).uniforms.time.value += dt;
+    }
     else {
       this.cam.update(dt);
       animate = this.cam.isMoving();
@@ -568,8 +615,63 @@ export class StudioScene {
     sky.uniforms.top.value.copy(top);
     sky.uniforms.horizon.value.copy(hor);
     sky.uniforms.bottom.value.copy(hor.clone().multiplyScalar(0.75));
+    const skyInst = lighting?.children.map((c) => editor.doc.inst[c]).find((c) => c?.cls === 'Sky');
+    const bodies = skyInst ? skyInst.p.CelestialBodiesShown !== false : true;
+    sky.uniforms.sunDir.value.copy(this.sunDir);
+    sky.uniforms.sunCol.value.setRGB(1, 0.95 - sunset * 0.3, 0.85 - sunset * 0.5);
+    sky.uniforms.sunShown.value = bodies ? THREE.MathUtils.smoothstep(elev, -0.08, 0.04) : 0;
+    sky.uniforms.stars.value = (skyInst ? Number(skyInst.p.StarCount ?? 3000) > 0 : true) ? (1 - day) * 0.9 : 0;
+    sky.uniforms.cloudCol.value
+      .setRGB(0.13, 0.15, 0.22)
+      .lerp(new THREE.Color(1, 1, 1), day)
+      .lerp(new THREE.Color(1, 0.74, 0.58), sunset * 0.55);
+    sky.uniforms.cover.value = atmo ? Math.max(0.2, 0.42 - Number(atmo.p.Density ?? 0.3) * 0.25) : 0.42;
     this.scene.fog = new THREE.Fog(fogColor, Math.max(0, fogNear), Math.max(fogNear + 1, fogFar));
     this.requestRender();
+  }
+
+  // ---- export ----------------------------------------------------------------------------
+
+  /**
+   * Every part as a .glb, for Blender or any 3D app: shapes, sizes, positions and colors, one object
+   * per part named like the part (1 unit = 1 stud).
+   */
+  async exportGlb(): Promise<Blob> {
+    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    const root = new THREE.Group();
+    root.name = 'Game';
+    const mats = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+    for (const [id, v] of this.visuals) {
+      if (v.kind !== 'part') continue;
+      const inst = editor.doc.inst[id];
+      if (!inst || !this.inWorkspace(inst) || Number(inst.p.Transparency ?? 0) >= 1) continue;
+      const src = v.obj as THREE.Mesh;
+      const m = src.material as THREE.MeshStandardMaterial;
+      let mat = mats.get(m);
+      if (!mat) {
+        mat = new THREE.MeshStandardMaterial({
+          name: String(inst.p.Material ?? 'Plastic'),
+          color: m.color.clone(),
+          roughness: m.roughness,
+          metalness: m.metalness,
+          transparent: m.transparent,
+          opacity: m.opacity,
+          emissive: m.emissive.clone(),
+          emissiveIntensity: m.emissiveIntensity,
+        });
+        mats.set(m, mat);
+      }
+      const mesh = new THREE.Mesh(src.geometry, mat);
+      mesh.name = inst.name;
+      src.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      root.add(mesh);
+    }
+    try {
+      const out = await new GLTFExporter().parseAsync(root, { binary: true });
+      return new Blob([out as ArrayBuffer], { type: 'model/gltf-binary' });
+    } finally {
+      mats.forEach((m) => m.dispose());
+    }
   }
 
   // ---- picking ---------------------------------------------------------------------------
