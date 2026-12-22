@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ls } from '../lib/ls';
 import { isScript } from '@shared/classes';
 import { api, type AuthStatus, type SessionUser } from '../api';
+import { Mark } from '../components/Logo';
 import { ConnectorDialog, Modal } from '../components/Modal';
 import {
   copySelection,
@@ -112,7 +113,7 @@ function TopBar({
   return (
     <div className="topbar">
       <a className="brand" href="/" title="All games">
-        <span className="logo">Z</span>
+        <Mark size={26} />
         <span className="brand-name">Zest</span>
       </a>
       <span className="crumb">/</span>

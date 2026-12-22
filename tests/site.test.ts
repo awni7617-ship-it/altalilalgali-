@@ -220,8 +220,7 @@ test('removing a computer, signing out everywhere, and deleting the account', as
   assert.equal((await ann.req('POST', '/api/account/delete', { username: '@Player101' })).status, 200);
   assert.equal((await ann.req('GET', '/api/projects')).status, 401);
   await new Promise((r) => setTimeout(r, 1500)); // nothing written late
-  assert.ok(!fs.existsSync(path.join(site.dataDir, 'users', '101')));
-  assert.ok(fs.existsSync(path.join(site.dataDir, 'users', '202')));
+  assert.deepEqual(site.accountsKept(), ['202']);
 });
 
 test('nothing went wrong on the server along the way', () => {

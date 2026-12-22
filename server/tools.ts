@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { runTool, TOOL_SPECS, type ToolHost } from '../shared/aitools';
 import { normalizeSkillPrefs, READ_SKILL_SPEC, readSkill, skillCatalog } from '../shared/skills';
 import { applyPatch, isAncestor, newId, resolveRef, type Tx } from '../shared/doc';
-import { LIMITS, SITE } from './config';
+import { CLOUD, LIMITS, SITE } from './config';
 import { isOpenInBrowser, requestScreenshot, roomSelection, serverPatch } from './realtime';
 import type { Project, Store } from './storage';
 
@@ -30,6 +30,34 @@ export function timedGrep(re: RegExp, lines: string[]): boolean[] {
   } catch {
     throw new Error('That pattern takes too long to search for. Use a simpler one, or plain text.');
   }
+}
+
+/** The same worry on Cloudflare, which has no way to stop a search half-way: patterns that can explode are refused. */
+export function carefulGrep(re: RegExp, lines: string[]): boolean[] {
+  if (canExplode(re.source)) throw new Error('That pattern could take forever to search for. Use a simpler one, or plain text.');
+  return lines.map((l) => re.test(l.length > 1000 ? l.slice(0, 1000) : l));
+}
+
+/** A repeat inside a repeat ("(a+)+", "(a|b)*"), a look-back at a group, or many open-ended repeats. */
+export function canExplode(source: string): boolean {
+  const s = source.replace(/\\[1-9k]/g, '\u0000').replace(/\\./g, 'x').replace(/\[(?:[^\]])*\]/g, 'x');
+  if (s.includes('\u0000')) return true;
+  const open: boolean[] = [];
+  let loose = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    const repeats = /^(?:[+*]|\{\d+,\d*\})/.test(s.slice(i, i + 12));
+    if (c === '(') open.push(false);
+    else if (c === ')') {
+      const risky = open.pop() ?? false;
+      if (risky && /^(?:[+*]|\{\d+)/.test(s.slice(i + 1, i + 12))) return true;
+      if (risky && open.length) open[open.length - 1] = true;
+    } else if (repeats || c === '|') {
+      if (repeats && ++loose > 3) return true;
+      if (open.length) open[open.length - 1] = true;
+    }
+  }
+  return false;
 }
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
@@ -154,7 +182,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     name: p.meta.name,
     selection: () => roomSelection(p.meta.id),
     maxInstances: Number.isFinite(LIMITS.instances) ? LIMITS.instances : undefined,
-    grep: SITE ? timedGrep : undefined,
+    grep: CLOUD ? carefulGrep : SITE ? timedGrep : undefined,
     commit: (tx: Tx, label: string) => {
       tx.label = label;
       const patch = tx.commit('ai', ctx.runId ?? 'ext-' + newId());

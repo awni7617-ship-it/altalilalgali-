@@ -210,7 +210,7 @@ html.play-lock body {
   white-space: nowrap;
 }
 .pill-btn.accent {
-  background: linear-gradient(135deg, #ffe14d, #35d07f);
+  background: var(--brand-1);
   border-color: transparent;
   color: #13221a;
 }
@@ -330,7 +330,7 @@ html.play-lock body {
 .usage-bar div {
   height: 100%;
   border-radius: 3px;
-  background: linear-gradient(90deg, #35d07f, #ffe14d);
+  background: #35d07f;
 }
 .usage-note {
   margin: 0;

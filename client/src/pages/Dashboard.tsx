@@ -3,7 +3,7 @@ import type { ProjectMeta } from '@shared/types';
 import { api, timeAgo, type AuthStatus, type ClaudeStatus } from '../api';
 import { AppHeader } from '../components/AppHeader';
 import { ConnectHint } from '../components/ConnectHint';
-import { isSite } from '../lib/site';
+import { buildsInApp, isSite } from '../lib/site';
 import { ConnectorDialog } from '../components/Modal';
 import { askConfirm, askText } from '../components/Dialogs';
 import { fileBase, saveTextFile } from '../lib/files';
@@ -115,6 +115,7 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
     }
   };
 
+  const inApp = buildsInApp(claude);
   const claudeReady = claude?.installed && claude.loggedIn !== false;
   const shown = (projects ?? []).filter((p) => !query || p.name.toLowerCase().includes(query.toLowerCase()));
 
@@ -130,7 +131,7 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
     >
       <AppHeader path={path} navigate={navigate}>
         <span
-          className={`pill ${claudeReady ? 'ok' : 'bad'} ${isSite() ? 'link' : ''}`}
+          className={`pill ${claudeReady || inApp ? 'ok' : 'bad'} ${isSite() ? 'link' : ''}`}
           title={claude?.message}
           role={isSite() ? 'link' : undefined}
           tabIndex={isSite() ? 0 : undefined}
@@ -146,6 +147,8 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
                 : isSite()
                   ? `Claude · ${claude.device}`
                   : `Claude connected${claude.version ? ` · ${claude.version.split(' ')[0]}` : ''}`
+              : inApp
+                ? 'Claude app'
               : isSite() && claude.connect === 'none'
                 ? 'Connect Claude'
                 : isSite() && claude.connect === 'offline'
@@ -241,7 +244,7 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
               </button>
             ))}
           </div>
-          {!claudeReady && claude && isSite() ? (
+          {inApp ? null : !claudeReady && claude && isSite() ? (
             <ConnectHint message={claude.connect === 'none' ? undefined : claude.message} navigate={navigate} />
           ) : !claudeReady && claude && (
             <div className="notice warn">
@@ -466,11 +469,15 @@ function BuildRow({ j, ready, navigate }: { j: BuildJob; ready: boolean; navigat
   );
 }
 
-/** "build me a lava obby with 15 stages" -> "Lava Obby With 15 Stages" */
+/** "build me a lava obby with 15 stages" -> "Lava Obby" */
 function nameFromPrompt(text: string): string {
   const words = text
-    .replace(/[^\w\s'-]/g, ' ')
-    .replace(/^\s*(please\s+)?(can you\s+)?(build|make|create|design|generate)\s+(me\s+)?(an?|the|my)?\s*/i, '')
+    .split(/[,.;:!?\n]/)[0]
+    .replace(/[^\p{L}\p{N}\s'’-]/gu, ' ')
+    .replace(/^\s*(please\s+)?(can you\s+)?(build|make|create|design|generate)\s+(me\s+)?/i, '')
+    .replace(/^\s*(an?|the|my)\s+/i, '')
+    // The name ends where the description starts: "Lava obby | with 12 stages".
+    .replace(/^(\s*\S+\s+\S+.*?)\s+(with|where|that|which|and|in|on|at|for|using|to)\s.*$/i, '$1')
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 5);

@@ -6,6 +6,7 @@ import { exportPlace } from '@shared/rbxlx';
 import { api } from '../api';
 import { Modal } from '../components/Modal';
 import { canSaveFiles, fileBase } from '../lib/files';
+import { isSite } from '../lib/site';
 import { downloadPlace } from './actions';
 import { editor, useEditorUI } from './editor';
 import { Glyph } from './icons';
@@ -90,8 +91,8 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
       <div className="pub-option">
         <div className="pub-num">1</div>
         <div>
-          <h4>Download &amp; open in Roblox Studio</h4>
-          <p>Works always. Download the .rbxlx, open it in Roblox Studio (File → Open from File), then File → Publish to Roblox.</p>
+          <h4>Download your game</h4>
+          <p>Open the file in Roblox Studio on a Mac or Windows computer: File → Open from File. Then File → Publish to Roblox.</p>
           <button className="btn primary" onClick={() => void downloadPlace()}>
             <Glyph name="download" size={16} /> Download {meta?.name ?? 'game'}.rbxlx
           </button>
@@ -100,8 +101,10 @@ export function PublishDialog({ onClose }: { onClose: () => void }) {
       <div className="pub-option">
         <div className="pub-num">2</div>
         <div>
-          <h4>Publish directly</h4>
-          {canPublish === false ? (
+          <h4>Publish from here</h4>
+          {canPublish === false && isSite() ? (
+            <p className="muted">Not switched on for this website yet. Its owner can turn it on in the site’s settings; the setup guide explains how.</p>
+          ) : canPublish === false ? (
             <p className="muted">
               Direct publishing needs the <code>universe-places:write</code> scope. Set{' '}
               <code>ROBLOX_OAUTH_SCOPES=openid profile universe-places:write</code> in your .env, restart Zest, sign out and sign in again, and pick

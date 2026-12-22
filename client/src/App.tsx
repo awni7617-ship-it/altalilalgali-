@@ -57,7 +57,7 @@ function Routes() {
     api
       .authStatus()
       .then((a) => {
-        setSite(!!a.site, a.contact);
+        setSite(a);
         setAuth(a);
       })
       .catch((e) => setFailed((e as Error).message));

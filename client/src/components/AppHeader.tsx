@@ -4,6 +4,7 @@
 import type { ReactNode } from 'react';
 import { isSite } from '../lib/site';
 import { Glyph } from '../studio/icons';
+import { Brand } from './Logo';
 
 const TABS = [
   { to: '/', label: 'Games', icon: 'home' as const, match: (p: string) => p === '/' },
@@ -20,8 +21,7 @@ export function AppHeader({ path, navigate, children }: { path: string; navigate
     <>
     <header className="dash-head">
       <button className="brand" onClick={() => navigate('/')} title="Home">
-        <span className="logo">Z</span>
-        <span className="brand-name">Zest Studio</span>
+        <Brand size={28} />
       </button>
       <nav className="page-tabs">
         {tabs.map((t) => (

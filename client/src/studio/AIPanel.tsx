@@ -790,8 +790,12 @@ function ClaudeHelp({ status, onRetry }: { status: ClaudeStatus; onRetry: () => 
   if (isSite())
     return (
       <div className="claude-help">
-        <h4>Connect your Claude</h4>
-        <p>{status.message ?? 'Your games are built by Claude Code on your own computer, on your own Claude plan.'}</p>
+        <h4>{status.app ? 'Build from the Claude app' : 'Connect your Claude'}</h4>
+        <p>
+          {status.app
+            ? 'Ask Claude there, and this game changes here as it works. To type here instead, link a computer.'
+            : (status.message ?? 'Your games are built by your own Claude, on your own Claude plan.')}
+        </p>
         <a className="btn primary" href="/connect">
           Open the Connect page
         </a>

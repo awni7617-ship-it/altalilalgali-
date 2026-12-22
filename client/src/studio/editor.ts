@@ -392,7 +392,10 @@ class Editor {
     const ws = new WebSocket(`${proto}://${location.host}/ws?project=${encodeURIComponent(this.projectId)}`);
     this.ws = ws;
     ws.onmessage = (e) => this.onMessage(JSON.parse(e.data as string));
+    // Lets the website know this page is still here (not every host can ask by itself).
+    const beat = setInterval(() => (ws.readyState === WebSocket.OPEN ? ws.send('{"t":"beat"}') : ws.readyState > WebSocket.OPEN && clearInterval(beat)), 45_000);
     ws.onclose = () => {
+      clearInterval(beat);
       if (this.ws !== ws) return;
       useEditorUI.getState().setStatus('offline');
       if (this.closed) return;

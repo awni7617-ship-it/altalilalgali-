@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, type AuthStatus } from '../api';
+import { Mark } from '../components/Logo';
 
 export function Login({ auth, onLocal }: { auth: AuthStatus; onLocal: () => void }) {
   const error = new URLSearchParams(location.search).get('error');
@@ -11,7 +12,7 @@ export function Login({ auth, onLocal }: { auth: AuthStatus; onLocal: () => void
     <div className="login">
       <div className="login-bg" />
       <div className="login-card">
-        <div className="login-logo">Z</div>
+        <Mark size={64} />
         <h1>Zest Studio</h1>
         <p className="tagline">Your personal AI game studio for Roblox. Sign in with Roblox and play your games as your own avatar while Claude builds them, then download or publish to Roblox.</p>
 

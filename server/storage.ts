@@ -10,7 +10,8 @@ import { applyPatch, countScripts, repairAll, sortServices, Tx } from '../shared
 import { JOBS_KEY, normalizeJobs, type BuildJob, type Jobs } from '../shared/jobs';
 import { ensureServices } from '../shared/rbxlx';
 import type { Change, ChatMessage, Doc, Patch, ProjectMeta } from '../shared/types';
-import { DATA_DIR, LIMITS, SESSION_SECRET, SITE } from './config';
+import { mayUse } from './players';
+import { CLOUD, DATA_DIR, LIMITS, SESSION_SECRET, SITE } from './config';
 
 export interface Project {
   meta: ProjectMeta;
@@ -51,6 +52,8 @@ export interface Device {
 export interface Settings {
   owner?: { userId: string; username: string };
   connectorToken?: string;
+  /** When Claude (the app) last used the connector link, to the nearest half day. */
+  connectorUsedAt?: number;
   model?: string;
   effort?: string;
   /** fast | balanced | careful (see shared/livebuild). */
@@ -276,7 +279,7 @@ export class Store {
   private scheduleSave(id: string) {
     // A live build changes the game many times a second: save at most this often, but do save.
     if (this.saveTimers.has(id)) return;
-    const delay = (this.cache.get(id)?.bytes ?? 0) > 2_000_000 ? 4000 : 800;
+    const delay = (this.cache.get(id)?.bytes ?? 0) > 2_000_000 ? 4000 : CLOUD ? 2000 : 800; // Cloudflare counts every write
     this.saveTimers.set(id, setTimeout(() => quietly(`saving game ${id}`, () => this.saveNow(id)), delay));
   }
 
@@ -426,6 +429,10 @@ export class Store {
     if (!this.settings.connectorToken) this.updateSettings({ connectorToken: (SITE ? `${this.uid}-` : '') + crypto.randomBytes(20).toString('hex') });
     return this.settings.connectorToken!;
   }
+  /** The link was used just now. Written down at most twice a day. */
+  connectorUsed() {
+    if (Date.now() - (this.settings.connectorUsedAt ?? 0) > 12 * 3600_000) this.updateSettings({ connectorUsedAt: Date.now() });
+  }
 
   // --- Roblox OAuth tokens (for publishing) -------------------------------------------------
 
@@ -545,7 +552,7 @@ export function myStore(): Store {
 
 /** Site mode: an account's store, if that account exists. */
 export function userStore(uid: string): Store | undefined {
-  if (!validUid(uid)) return undefined;
+  if (!validUid(uid) || !mayUse(uid)) return undefined;
   lastAsked.set(uid, Date.now());
   const s = stores.get(uid);
   if (s) return s;

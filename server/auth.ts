@@ -5,8 +5,9 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response, Router } from 'express';
 import express from 'express';
-import { canPublish, CONTACT, PUBLIC_URL, ROBLOX, ROBLOX_OAUTH, robloxConfigured, SESSION_SECRET, SITE } from './config';
+import { canPublish, CONTACT, PRIVATE, PUBLIC_URL, ROBLOX, ROBLOX_OAUTH, robloxConfigured, SESSION_SECRET, SITE } from './config';
 import { perIp } from './limits';
+import { admit } from './players';
 import { LimitError, myStore, openAccount, userStore, type Store } from './storage';
 
 export interface SessionUser {
@@ -182,6 +183,7 @@ export function authRouter(): Router {
       user: u ?? null,
       site: SITE,
       contact: SITE ? CONTACT : undefined,
+      private: PRIVATE || undefined,
       robloxConfigured: robloxConfigured(),
       localAllowed: localModeAllowed() && isLoopback(req),
       ownerLocked: !SITE && !!(ROBLOX.owner || myStore().getSettings().owner),
@@ -236,6 +238,7 @@ export function authRouter(): Router {
         avatar: info.picture,
       };
       let store: Store;
+      if (!admit(user)) return fail(`This Zest is private. Ask its owner to add @${user.username} in Settings, then sign in again.`);
       if (SITE) store = openAccount({ userId: user.userId, username: user.username, displayName: user.displayName, avatar: user.avatar });
       else {
         if (!ownerMatches(info)) return fail(`This studio belongs to someone else. @${user.username} is not allowed.`);

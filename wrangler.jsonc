@@ -1,0 +1,22 @@
+// Zest on Cloudflare's free plan: see docs/CLOUDFLARE.md.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zest-studio",
+  "main": "dist/cloudflare/worker.js",
+  "no_bundle": true,
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "build": { "command": "npm run build:cloudflare" },
+  // What you fill in on Cloudflare's website stays when a new version goes out.
+  "keep_vars": true,
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "dist/client",
+    "not_found_handling": "single-page-application",
+    // The pages themselves are free and never wake the server; only these go to it.
+    "run_worker_first": ["/api/*", "/auth/*", "/ws", "/mcp", "/mcp/*", "/connect/*", "/cli", "/cli/*", "/healthz", "/.well-known/*"]
+  },
+  "durable_objects": { "bindings": [{ "name": "ZEST", "class_name": "Zest" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Zest"] }]
+}

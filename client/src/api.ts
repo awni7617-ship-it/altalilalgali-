@@ -38,6 +38,8 @@ export interface AuthStatus {
   redirectUri: string;
   /** A public website (many accounts), not a personal studio. */
   site?: boolean;
+  /** Only the owner and the people they add can sign in. */
+  private?: boolean;
   contact?: string;
 }
 
@@ -50,6 +52,8 @@ export interface ClaudeStatus {
   /** Website only: how the linked computer is doing, and its name. */
   connect?: 'none' | 'offline' | 'no-claude' | 'signed-out' | 'ready';
   device?: string;
+  /** Website only: the Claude app has used this account's Zest connector lately. */
+  app?: boolean;
 }
 
 /** The website's Connect page. */
@@ -57,6 +61,22 @@ export interface ConnectInfo {
   command: string;
   claude: ClaudeStatus;
   devices: { id: string; name: string; platform: string; createdAt: number; lastSeen?: number; online: boolean; outdated?: boolean }[];
+}
+
+/** A private website: who may use it. */
+export interface Person {
+  userId?: string;
+  username: string;
+  displayName?: string;
+  /** They have signed in at least once. */
+  joined?: boolean;
+}
+export interface PeopleInfo {
+  owner?: Person;
+  players: Person[];
+  /** You are the owner, so you can change the list. */
+  mine: boolean;
+  max: number;
 }
 
 export interface AccountInfo {
@@ -188,6 +208,9 @@ const serverApi = {
   connectApprove: (code: string) => req<{ ok: boolean; name: string }>('POST', '/api/connect/approve', { code }),
   connectDeny: (code: string) => req('POST', '/api/connect/deny', { code }),
   connectRemove: (id: string) => req('DELETE', `/api/connect/devices/${encodeURIComponent(id)}`),
+  people: () => req<PeopleInfo>('GET', '/api/people'),
+  addPerson: (username: string) => req<PeopleInfo>('POST', '/api/people', { username }),
+  removePerson: (username: string) => req<PeopleInfo>('DELETE', `/api/people/${encodeURIComponent(username)}`),
   account: () => req<AccountInfo>('GET', '/api/account'),
   signOutEverywhere: () => req('POST', '/api/account/signout-everywhere'),
   deleteAccount: (username: string) => req('POST', '/api/account/delete', { username }),
@@ -195,7 +218,7 @@ const serverApi = {
   robloxAvatar: (body: { username?: string; refresh?: boolean }) => req<RobloxAvatarInfo>('POST', '/api/roblox/avatar', body),
 };
 
-type SiteOnly = 'connectInfo' | 'connectLook' | 'connectApprove' | 'connectDeny' | 'connectRemove' | 'account' | 'signOutEverywhere' | 'deleteAccount';
+type SiteOnly = 'connectInfo' | 'connectLook' | 'connectApprove' | 'connectDeny' | 'connectRemove' | 'account' | 'signOutEverywhere' | 'deleteAccount' | 'people' | 'addPerson' | 'removePerson';
 export type ServerApi = Omit<typeof serverApi, SiteOnly>;
 
 /** The self-hosted app talks to its server; the claude.ai artifact answers in the page. */

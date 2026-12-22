@@ -2,18 +2,39 @@
 // all of it can be read without an account.
 
 import type { ReactNode } from 'react';
-import { siteContact } from '../lib/site';
+import { CopyLine } from '../components/CopyLine';
+import { Brand } from '../components/Logo';
+import { isPrivate, siteContact } from '../lib/site';
 import { Glyph } from '../studio/icons';
 
 const signInHref = (next: string | null) => `/auth/roblox${next ? `?next=${encodeURIComponent(next)}` : ''}`;
 
 function SignIn({ next, configured }: { next: string | null; configured: boolean }) {
-  if (!configured) return <div className="notice warn">Sign-in isn’t switched on yet. Please come back soon.</div>;
+  if (!configured) return isPrivate() ? <SetUp /> : <div className="notice warn">Sign-in isn’t switched on yet. Please come back soon.</div>;
   return (
     <a className="roblox-btn land-signin" href={signInHref(next)}>
       <Glyph name="user" size={19} />
       Sign in with Roblox
     </a>
+  );
+}
+
+/** A brand-new private site: what its owner still has to fill in. (Nothing here is secret.) */
+function SetUp() {
+  return (
+    <section className="land-setup">
+      <h2>Your site is online. One thing left: Roblox sign-in.</h2>
+      <ol>
+        <li>
+          In your app on <a href="https://create.roblox.com/dashboard/credentials">Roblox’s Creator Dashboard</a>, add this redirect URL:
+          <CopyLine text={`${location.origin}/auth/callback`} />
+        </li>
+        <li>
+          Where your site is hosted, add the app’s two codes as secrets named <code>ROBLOX_CLIENT_ID</code> and <code>ROBLOX_CLIENT_SECRET</code>.
+        </li>
+        <li>Open this page again and sign in.</li>
+      </ol>
+    </section>
   );
 }
 
@@ -24,69 +45,91 @@ export function Landing({ configured }: { configured: boolean }) {
   const linking = next?.startsWith('/connect');
   return (
     <div className="land">
-      <header className="land-head">
-        <span className="brand">
-          <span className="logo">Z</span>
-          <span className="brand-name">Zest Studio</span>
-        </span>
-        <span className="grow" />
-        {configured && (
-          <a className="btn" href={signInHref(next)}>
-            Sign in
-          </a>
-        )}
-      </header>
+      <div className="land-hero">
+        <picture className="land-art">
+          <source media="(max-width: 820px)" srcSet="/world-phone.webp" />
+          <img src="/world.webp" alt="A game made in Zest: a player and five AI helpers on a floating island in front of a castle." fetchPriority="high" />
+        </picture>
+        <header className="land-head">
+          <span className="brand">
+            <Brand size={34} />
+          </span>
+          <span className="grow" />
+          {configured && (
+            <a className="btn" href={signInHref(next)}>
+              Sign in
+            </a>
+          )}
+        </header>
+        <main className="land-copy">
+          {error && (
+            <div className="notice err" role="alert">
+              {error}
+            </div>
+          )}
+          {linking && !error && <div className="notice ok">Sign in first, then you can link your computer.</div>}
+          <h1>Describe a Roblox game. Walk around in it while it’s built.</h1>
+          <p>Your own Claude builds the map, the scripts and the menus around you. When you like it, download the place file and open it in Roblox Studio.</p>
+          <SignIn next={next} configured={configured} />
+          {configured && (
+            <p className="land-fine">
+              {isPrivate() && 'This is a private studio: only people its owner has added can come in. '}
+              You sign in on Roblox’s own page, and Zest never sees your password.
+            </p>
+          )}
+        </main>
+      </div>
 
-      <main>
-        <section className="land-hero">
-          <div className="land-copy">
-            {error && (
-              <div className="notice err" role="alert">
-                {error}
-              </div>
-            )}
-            {linking && <div className="notice ok">Sign in first, then you can link your computer.</div>}
-            <h1>Describe a Roblox game. Walk around in it while it’s built.</h1>
-            <p>Your own Claude builds the map, the scripts and the menus around you. When you like it, download the place file and open it in Roblox Studio.</p>
-            <SignIn next={next} configured={configured} />
-            <p className="land-fine">You sign in on Roblox’s own page. Zest never sees your password.</p>
-          </div>
-          <div className="land-phone">
-            <img src="/play.webp" width={585} height={1266} alt="A game being built in Zest on a phone: you stand in the world while AI helpers fly around placing parts." />
-          </div>
-        </section>
+      <section className="land-how" aria-label="How it works">
+        {HOW.map((h) => (
+          <figure key={h.title}>
+            <div className="land-screen">
+              <img src={h.img} width={390} height={620} loading="lazy" alt={h.alt} />
+            </div>
+            <figcaption>
+              <b>{h.title}</b>
+              <p>{h.text}</p>
+            </figcaption>
+          </figure>
+        ))}
+      </section>
 
-        <section className="land-steps" aria-label="How it works">
-          <div>
-            <b>Sign in with Roblox</b>
-            <p>You join your games as your own avatar, and your games are waiting on every device you sign in on.</p>
-          </div>
-          <div>
-            <b>Connect your Claude</b>
-            <p>Paste one line on your computer. Builds run in your own Claude Code there, on your own Claude plan. No API key.</p>
-          </div>
-          <div>
-            <b>Build from any device</b>
-            <p>Send an idea from your phone, lock it, and come back to a finished build.</p>
-          </div>
-        </section>
-
+      {!isPrivate() && (
         <section className="land-need">
           <h2>What you need</h2>
           <ul>
             <li>A Roblox account.</li>
-            <li>
-              A Claude account that can use Claude Code. Claude is made by Anthropic and is for adults (18 or older).
-            </li>
-            <li>A Mac, Windows or Linux computer that stays on while a game is being built. After it’s linked, your phone is enough to use it.</li>
+            <li>A Claude account. Claude is made by Anthropic and is for adults (18 or older).</li>
+            <li>Your phone, if you chat in the Claude app. To type in Zest instead, link a Mac, Windows or Linux computer that runs Claude Code.</li>
           </ul>
           <p>No Claude yet? You can still sign in, build by hand in the editor and download your game.</p>
         </section>
-      </main>
+      )}
       <SiteFooter />
     </div>
   );
 }
+
+const HOW = [
+  {
+    title: 'Say what you want',
+    text: 'One sentence is enough. Pick one of the ideas if you don’t have your own yet.',
+    img: '/how-ask.webp',
+    alt: 'Zest’s home screen on a phone, with a game idea typed in.',
+  },
+  {
+    title: 'Watch it appear',
+    text: 'You join as your own avatar. Lock your phone if you like; the build carries on.',
+    img: '/how-build.webp',
+    alt: 'Inside the game on a phone while AI helpers add parts to it.',
+  },
+  {
+    title: 'Put it on Roblox',
+    text: 'Download the place file, open it in Roblox Studio and publish it. The game is yours.',
+    img: '/how-publish.webp',
+    alt: 'The screen for downloading the finished game for Roblox Studio.',
+  },
+];
 
 export function SiteFooter() {
   return (
@@ -109,10 +152,9 @@ function Contact() {
 function Doc({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="land">
-      <header className="land-head">
+      <header className="land-head plain">
         <a className="brand" href="/">
-          <span className="logo">Z</span>
-          <span className="brand-name">Zest Studio</span>
+          <Brand size={34} />
         </a>
       </header>
       <main className="land-doc">
@@ -145,7 +187,7 @@ export function Privacy() {
       <h2>Who else is involved</h2>
       <ul>
         <li>
-          <b>Anthropic:</b> your messages and your game go to Claude from your own Claude Code, under your own agreement with Anthropic.
+          <b>Anthropic:</b> your messages and your game go to Claude through your own Claude Code or Claude app, under your own agreement with Anthropic.
         </li>
         <li>
           <b>Roblox:</b> sign-in, and public avatar pictures and models.

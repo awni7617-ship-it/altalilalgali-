@@ -18,7 +18,7 @@
   --ok: #3ccf7e;
   --warn: #f5b942;
   --err: #ff5d5d;
-  --brand-1: #ffe14d;
+  --brand-1: #ffd43b;
   --brand-2: #35d07f;
   --radius: 6px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
@@ -310,19 +310,9 @@ select {
   color: var(--text);
   font-weight: 700;
 }
-.logo,
-.login-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
-  color: #123;
-  font-weight: 800;
-  font-family: Fredoka, Inter, sans-serif;
-  font-size: 16px;
+.mark {
+  display: block;
+  flex: none;
 }
 .brand-name {
   font-family: Fredoka, Inter, sans-serif;
@@ -540,12 +530,8 @@ select {
   box-shadow: var(--shadow);
   text-align: center;
 }
-.login-logo {
-  width: 56px;
-  height: 56px;
-  border-radius: 15px;
-  font-size: 32px;
-  box-shadow: 0 8px 24px rgba(53, 208, 127, 0.25);
+.login-card > .mark {
+  margin: 0 auto;
 }
 .login h1 {
   font-family: Fredoka, Inter, sans-serif;
@@ -1987,8 +1973,8 @@ select {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
-  color: #143;
+  background: var(--brand-1);
+  color: #1d2413;
   margin-top: 1px;
 }
 .msg-body {
@@ -2239,7 +2225,7 @@ select {
 }
 .limit-track div {
   height: 100%;
-  background: linear-gradient(90deg, var(--brand-2), var(--warn));
+  background: var(--brand-2);
 }
 .ai-error {
   flex: none;

@@ -143,6 +143,8 @@ export const ToolGlyph = {
   close: T(<path d="M6 6l12 12M18 6 6 18" />),
   camera: T(<><path d="M4 8h3l2-2.5h6L17 8h3v11H4Z" /><circle cx="12" cy="13" r="3.5" /></>),
   chat: T(<path d="M5 5h14v10H10l-4 4v-4H5Z" />),
+  screen: T(<><rect x="3" y="4" width="18" height="12.5" rx="2" /><path d="M8.5 20.5h7M12 16.5v4" /></>),
+  users: T(<><rect x="5.5" y="4" width="7" height="6" rx="1.5" /><path d="M3 20v-4a3.5 3.5 0 0 1 3.5-3.5h5A3.5 3.5 0 0 1 15 16v4M15.5 4.5h2A1.5 1.5 0 0 1 19 6v2.5A1.5 1.5 0 0 1 17.5 10h-2M18 13a3 3 0 0 1 3 3v4" /></>),
   settings: T(<><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></>),
   logout: T(<><path d="M14 4h5v16h-5" /><path d="M10 8l-4 4 4 4M6 12h10" /></>),
   trash: T(<><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></>),

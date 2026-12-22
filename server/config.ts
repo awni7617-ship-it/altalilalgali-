@@ -14,6 +14,10 @@ export const DATA_DIR = path.resolve(env.DATA_DIR || path.join(ROOT_DIR, 'data')
  * belongs to one person and runs Claude on this computer.
  */
 export const SITE = env.ZEST_SITE === '1' || env.ZEST_SITE === 'true';
+/** Running on Cloudflare (server/cloudflare): no disk, no other programs, and this process can end without a word. */
+export const CLOUD = env.ZEST_CLOUDFLARE === '1';
+/** A site for one person and the friends they add, instead of for everyone. */
+export const PRIVATE = SITE && (env.ZEST_PRIVATE === '1' || env.ZEST_PRIVATE === 'true');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!SITE) fs.mkdirSync(path.join(DATA_DIR, 'claude-workspace'), { recursive: true });
 
@@ -29,7 +33,7 @@ export const ROBLOX = {
   clientSecret: env.ROBLOX_CLIENT_SECRET || '',
   scopes: env.ROBLOX_OAUTH_SCOPES || 'openid profile',
   redirectUri: `${PUBLIC_URL}/auth/callback`,
-  /** Only this Roblox user id (or username) may sign in. Empty = first sign-in claims the app. */
+  /** Only this Roblox user id (or username) may own a personal studio or private site. Empty = the first sign-in claims it. */
   owner: (env.OWNER_ROBLOX_USER || '').trim(),
 };
 /** Where "Sign in with Roblox" talks to (only changed by tests, to a stand-in). */
@@ -49,8 +53,8 @@ export const LIMITS = SITE
   ? {
       games: num(env.ZEST_MAX_GAMES, 50),
       /** Things in one game. */
-      instances: num(env.ZEST_MAX_INSTANCES, 40_000),
-      gameBytes: num(env.ZEST_MAX_GAME_MB, 16) * 1024 * 1024,
+      instances: num(env.ZEST_MAX_INSTANCES, CLOUD ? 20_000 : 40_000),
+      gameBytes: num(env.ZEST_MAX_GAME_MB, CLOUD ? 8 : 16) * 1024 * 1024, // Cloudflare gives 128 MB of memory in all
       userBytes: num(env.ZEST_USER_MB, 200) * 1024 * 1024,
       /** Builds one person can have running at once. */
       runs: num(env.ZEST_MAX_RUNS, 3),

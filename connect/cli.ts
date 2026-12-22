@@ -324,6 +324,9 @@ function onMessage(m: ToComputer, site: string) {
       if (b.over && !b.waiting.length) builds.delete(b.id);
       break;
     }
+    case 'ping':
+      send({ t: 'pong' });
+      break;
     case 'check':
       void lookAtClaude().then(() => send({ t: 'claude', claude: forSite(claude) }));
       break;

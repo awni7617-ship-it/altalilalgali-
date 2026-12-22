@@ -1,11 +1,16 @@
-// The website's Connect page: link the computer whose Claude Code builds your games, see how it is
-// doing, and remove it again.
+// The website's Connect page. Two ways to build with your own Claude: from the Claude app (a phone is
+// enough), or by linking a computer whose Claude Code does the building.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readCode, showCode } from '@shared/connect';
 import { api, timeAgo, type AuthStatus, type ConnectInfo } from '../api';
 import { AppHeader } from '../components/AppHeader';
+import { CopyLine } from '../components/CopyLine';
 import { askConfirm } from '../components/Dialogs';
+import { Glyph } from '../studio/icons';
+
+type Way = 'app' | 'computer';
+const onPhone = () => matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 700;
 
 export function ConnectPage({ path, navigate }: { auth: AuthStatus; path: string; navigate: (to: string) => void }) {
   const [info, setInfo] = useState<ConnectInfo | null>(null);
@@ -23,18 +28,40 @@ export function ConnectPage({ path, navigate }: { auth: AuthStatus; path: string
   const code = useCode(setLinked, load);
   const state = info?.claude.connect;
   const ready = state === 'ready';
+  // Which way to show: what was picked, or else what fits this person.
+  const [picked, setPicked] = useState<Way | null>(() => (new URLSearchParams(location.search).has('code') ? 'computer' : null));
+  const way: Way = picked ?? (info?.devices.length ? 'computer' : info?.claude.app || onPhone() ? 'app' : 'computer');
   return (
     <div className="dash">
       <AppHeader path={path} navigate={navigate} />
       <main className="connect">
-        <h1>{ready ? 'Claude is connected' : 'Connect your Claude'}</h1>
-        <p className="connect-sub">Your games are built by Claude Code on your own computer, on your own Claude plan. Link it once, then build from any device.</p>
+        <h1>{ready || info?.claude.app ? 'Claude is connected' : 'Connect your Claude'}</h1>
+        <p className="connect-sub">Your own Claude builds your games, on your own Claude plan. There’s nothing extra to pay and no API key.</p>
         {err && <div className="notice err">{err}</div>}
         {!info && !err && <p className="muted">Loading…</p>}
 
         {info && code.found && <Approve code={code} found={code.found} />}
 
+        {info && way === 'app' && info.claude.app && <AppState connected navigate={navigate} />}
+
         {info && (
+          <div className="ways" role="radiogroup" aria-label="How to build">
+            <button className={`way ${way === 'app' ? 'on' : ''}`} role="radio" aria-checked={way === 'app'} onClick={() => setPicked('app')}>
+              <Glyph name="chat" size={20} />
+              <b>With the Claude app</b>
+              <span>Your phone is enough. You type in Claude, and your game changes here.</span>
+            </button>
+            <button className={`way ${way === 'computer' ? 'on' : ''}`} role="radio" aria-checked={way === 'computer'} onClick={() => setPicked('computer')}>
+              <Glyph name="screen" size={20} />
+              <b>With a computer</b>
+              <span>You type in Zest. Your computer does the building, so it has to be on.</span>
+            </button>
+          </div>
+        )}
+
+        {info && way === 'app' && <FromTheClaudeApp connected={!!info.claude.app} navigate={navigate} />}
+
+        {info && way === 'computer' && (
           <section className={`connect-state ${ready ? 'ok' : state === 'none' ? '' : 'warn'}`} aria-live="polite">
             <span className="big-dot" />
             <div>
@@ -71,9 +98,9 @@ export function ConnectPage({ path, navigate }: { auth: AuthStatus; path: string
           </section>
         )}
 
-        {info && !ready && <Steps command={info.command} code={code} offline={state === 'offline'} />}
+        {info && way === 'computer' && !ready && <Steps command={info.command} code={code} offline={state === 'offline'} />}
 
-        {!!info?.devices.length && (
+        {way === 'computer' && !!info?.devices.length && (
           <section className="set-card">
             <h3>Linked computers</h3>
             {info.devices.map((d) => (
@@ -100,24 +127,22 @@ export function ConnectPage({ path, navigate }: { auth: AuthStatus; path: string
             ))}
           </section>
         )}
-        {info?.devices.some((d) => d.outdated) && (
+        {way === 'computer' && info?.devices.some((d) => d.outdated) && (
           <div>
             <p className="connect-update">To update zest-connect, close it on that computer and start it with this line:</p>
             <CopyLine text={info.command} />
           </div>
         )}
-        {info && ready && <Steps command={info.command} code={code} another />}
+        {info && way === 'computer' && ready && <Steps command={info.command} code={code} another />}
 
-        <FromTheClaudeApp />
-
-        <section className="connect-notes">
+        {way === 'computer' && <section className="connect-notes">
           <h2>What this lets the website do</h2>
           <ul>
             <li>It can send your messages to Claude Code on that computer, and Claude can change your Zest games. That uses your Claude limits.</li>
             <li>It can’t open files, run commands or see your Claude sign-in. Claude runs with its own tools switched off.</li>
             <li>zest-connect shows every build it runs. Close its window, or press Ctrl+C, to disconnect.</li>
           </ul>
-        </section>
+        </section>}
       </main>
     </div>
   );
@@ -213,25 +238,6 @@ function CodeBox({ code }: { code: Code }) {
   );
 }
 
-function CopyLine({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="copy-row cmd">
-      <code>{text}</code>
-      <button
-        className="mini-btn"
-        onClick={() => {
-          void navigator.clipboard?.writeText(text);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1400);
-        }}
-      >
-        {copied ? 'Copied' : 'Copy'}
-      </button>
-    </div>
-  );
-}
-
 function Steps({ command, code, offline, another }: { command: string; code: Code; offline?: boolean; another?: boolean }) {
   const [open, setOpen] = useState(!another);
   // (A code that came with the address, or a problem with one, is always shown.)
@@ -271,33 +277,65 @@ function Steps({ command, code, offline, another }: { command: string; code: Cod
   );
 }
 
-/** For people without a computer at hand: the Claude app itself can use Zest's tools. */
-function FromTheClaudeApp() {
-  const [url, setUrl] = useState('');
+function AppState({ connected, navigate }: { connected: boolean; navigate: (to: string) => void }) {
   return (
-    <details className="set-card claude-app" onToggle={(e) => (e.target as HTMLDetailsElement).open && !url && void api.connector().then((c) => setUrl(c.url))}>
-      <summary>No computer? Build from the Claude app instead</summary>
-      <p>
-        Add Zest to Claude as a custom connector, then ask Claude there: “Open my lava obby in Zest and add a boss fight”. Your game changes here as Claude works. You chat in Claude instead of in
-        Zest, and Zest’s own message box stays off until a computer is linked.
-      </p>
-      <ol>
-        <li>On claude.ai, open Settings, then Connectors, and choose to add a custom connector.</li>
-        <li>Name it Zest and paste this link:</li>
+    <section className={`connect-state ${connected ? 'ok' : ''}`} aria-live="polite">
+      <span className="big-dot" />
+      <div>
+        <b>{connected ? 'The Claude app has Zest' : 'Not added to Claude yet'}</b>
+        <span>{connected ? 'Ask Claude for a game there, or type here and Zest hands it over.' : 'Three steps, about two minutes. This page notices when it works.'}</span>
+      </div>
+      {connected && (
+        <button className="btn primary" onClick={() => navigate('/')}>
+          Start building
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** The Claude app itself can use Zest's tools: no computer needed. */
+function FromTheClaudeApp({ connected, navigate }: { connected: boolean; navigate: (to: string) => void }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => void api.connector().then((c) => setUrl(c.url), () => undefined), []);
+  return (
+    <>
+      {!connected && <AppState connected={false} navigate={navigate} />}
+      <ol className="connect-steps">
+        <li>
+          <b>Copy your private link</b>
+          <p>It’s the key to your games, so don’t share it.</p>
+          {url ? <CopyLine text={url} /> : <p className="muted">Loading…</p>}
+        </li>
+        <li>
+          <b>Add it to Claude</b>
+          <p>
+            Open{' '}
+            <a href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">
+              Claude’s connectors page
+            </a>{' '}
+            in your browser. Press <em>Add</em>, then <em>Add custom connector</em>. Paste the link and press <em>Continue</em>, choose <em>No sign-in</em>, then press <em>Add</em>.
+          </p>
+        </li>
+        <li>
+          <b>Ask for a game</b>
+          <p>
+            In a Claude chat, press <em>+</em>, then <em>Connectors</em>, and switch on Zest. Then write what you want, like “Build a lava obby in Zest”. Open the game here to watch.
+          </p>
+        </li>
       </ol>
-      {url ? <CopyLine text={url} /> : <p className="muted">Loading…</p>}
-      <p className="muted small">
-        The link is a key to your games, so keep it to yourself.{' '}
+      <p className="connect-fine">
+        Free Claude plans can have one custom connector. Did someone else see your link?{' '}
         <button
           className="link-btn"
           onClick={async () => {
-            if (!(await askConfirm('Make a new link? The old one stops working.', { ok: 'Make new link' }))) return;
+            if (!(await askConfirm('Make a new link? The old one stops working, so you’ll add the new one to Claude.', { ok: 'Make new link' }))) return;
             setUrl((await api.rotateConnector()).url);
           }}
         >
-          Make a new link
+          Make a new one
         </button>
       </p>
-    </details>
+    </>
   );
 }

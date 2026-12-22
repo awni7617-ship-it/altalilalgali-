@@ -1,7 +1,7 @@
 // Simple rate limits for a shared server: "at most N of this per window", kept in memory.
 
 import type { NextFunction, Request, Response } from 'express';
-import { SITE } from './config';
+import { CLOUD, SITE } from './config';
 
 const hits = new Map<string, { n: number; until: number }>();
 
@@ -26,6 +26,7 @@ setInterval(() => {
  */
 export function clientIp(req: Request): string {
   const h = (n: string) => (typeof req.headers[n] === 'string' ? (req.headers[n] as string).split(',')[0].trim() : '');
+  if (CLOUD) return h('cf-connecting-ip') || '?';
   return (SITE && (h('fly-client-ip') || h('cf-connecting-ip') || h('x-real-ip'))) || req.ip || req.socket.remoteAddress || '?';
 }
 

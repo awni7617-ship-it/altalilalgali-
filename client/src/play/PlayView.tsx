@@ -27,7 +27,8 @@ import { EMOTES } from './avatar';
 import type { ClipName } from './rig';
 import { tagName } from '@shared/avatar';
 import { useAvatar } from '../lib/avatar';
-import { isSite } from '../lib/site';
+import { buildsInApp, isSite } from '../lib/site';
+import { HandOff } from '../components/HandOff';
 import { YouPic } from '../components/YouPic';
 import './play.css';
 
@@ -669,6 +670,9 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   const phone = useMemo(isPhone, []);
   const name = auth.user?.displayName || auth.user?.username || 'Player';
   const ready = claudeReady(claude);
+  // No computer, but the Claude app has Zest: messages are handed over to it.
+  const inApp = buildsInApp(claude);
+  const [handOff, setHandOff] = useState('');
 
   // Open the game and its chat.
   useEffect(() => {
@@ -723,6 +727,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   }, []);
 
   const doSend = (text: string) => {
+    if (inApp) return setHandOff(text);
     const w = world.current;
     const sel = usePlaySel.getState().id;
     void send(text, { capture: () => w?.capture({ maxWidth: 1024, quality: 0.8 }), where: w?.where(), selection: sel ? [sel] : [] }).then((ok) => {
@@ -743,6 +748,10 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
     }
     const q = takeStartPrompt();
     if (!q) return;
+    if (inApp) {
+      setHandOff(q);
+      return;
+    }
     if (!ready) {
       setDraft('play', q);
       window.dispatchEvent(new CustomEvent('zest-play-draft', { detail: q }));
@@ -750,7 +759,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
     }
     setTimeout(() => doSend(q), 400);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meta, claude, settings, ready]);
+  }, [meta, claude, settings, ready, inApp]);
 
   useEffect(() => {
     if (error) setErrShown(error);
@@ -844,7 +853,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
             <span className="toast-text">{note}</span>
           </div>
         )}
-        {!ready && claude && !(note && running) && (
+        {!ready && !inApp && claude && !(note && running) && (
           <div className="toast warn">
             <span className="toast-text">{__ARTIFACT__ ? 'Claude isn’t available in this view. Open it on claude.ai while signed in.' : claude.message || 'Connect Claude Code to start building.'}</span>
             {!__ARTIFACT__ && (
@@ -880,7 +889,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
             <Glyph name="chat" size={18} />
             {messages.length > 0 && <span className="badge">{Math.ceil(messages.length / 2)}</span>}
           </button>
-          <PromptBar onSend={doSend} onFocus={() => setTyping(true)} onBlur={() => setTimeout(() => setTyping(false), 80)} disabled={!meta || !ready} />
+          <PromptBar onSend={doSend} onFocus={() => setTyping(true)} onBlur={() => setTimeout(() => setTyping(false), 80)} disabled={!meta || !(ready || inApp)} />
         </div>
       </div>
 
@@ -888,6 +897,17 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
       {menu && <Menu items={menuItems} onClose={() => setMenu(false)} />}
       {emotes && <EmoteTray onPick={(c) => world.current?.player.avatar.emote(c)} onClose={() => setEmotes(false)} />}
       {roblox && <RobloxDialog onClose={() => setRoblox(false)} />}
+      {handOff && meta && (
+        <HandOff
+          prompt={handOff}
+          game={{ id: projectId, name: meta.name }}
+          onClose={() => {
+            // Closed without sending? The words are still in the box.
+            window.dispatchEvent(new CustomEvent('zest-play-draft', { detail: handOff }));
+            setHandOff('');
+          }}
+        />
+      )}
     </div>
   );
 }

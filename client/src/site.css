@@ -4,112 +4,204 @@
 .land {
   height: 100%;
   overflow: auto;
-  background: radial-gradient(900px 620px at 88% 8%, rgba(53, 208, 127, 0.13), transparent 62%), radial-gradient(760px 520px at 4% -6%, rgba(255, 225, 77, 0.1), transparent 60%), var(--bg0);
+  background: var(--bg0);
   -webkit-overflow-scrolling: touch;
 }
-.land > main,
 .land-head,
-.land-foot {
-  max-width: 1120px;
+.land-copy,
+.land-how,
+.land-need,
+.land-foot,
+.land > main.land-doc {
+  max-width: 1200px;
   margin: 0 auto;
-  padding-left: max(24px, env(safe-area-inset-left));
-  padding-right: max(24px, env(safe-area-inset-right));
+  padding-left: max(28px, env(safe-area-inset-left));
+  padding-right: max(28px, env(safe-area-inset-right));
+}
+.land-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: min(88vh, 800px);
+}
+/* The picture is a real game in Zest; the page's own dark fades over it where the words are. */
+.land-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.land-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 64% 38%;
+}
+.land-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, var(--bg0) 0, rgba(24, 25, 28, 0) 22%), linear-gradient(90deg, var(--bg0) 8%, rgba(24, 25, 28, 0.93) 34%, rgba(24, 25, 28, 0.55) 46%, rgba(24, 25, 28, 0) 60%);
 }
 .land-head {
   display: flex;
   align-items: center;
-  height: calc(68px + env(safe-area-inset-top, 0px));
+  width: 100%;
+  height: calc(84px + env(safe-area-inset-top, 0px));
   padding-top: env(safe-area-inset-top, 0px);
 }
 .land-head .brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  color: inherit;
+  gap: 11px;
+  color: #fff;
   text-decoration: none;
+}
+.land-head .brand-name {
+  font-size: 20px;
 }
 .land-head .btn {
-  color: var(--text);
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 10px;
+  color: #16181d;
+  background: #fff;
+  border-color: transparent;
+  font-weight: 600;
   text-decoration: none;
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 9px;
 }
-.land-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  align-items: center;
-  gap: 56px;
-  padding: 36px 0 72px;
+.land-head .btn:hover {
+  background: #e9ebef;
 }
-.land-hero h1 {
+.land-copy {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12px;
+  padding-bottom: 72px;
+}
+.land-copy > * {
+  max-width: 500px;
+}
+.land-copy h1 {
   font-family: Fredoka, Inter, sans-serif;
   font-weight: 600;
-  font-size: clamp(33px, 4.7vw, 54px);
-  line-height: 1.06;
-  letter-spacing: -0.01em;
-  margin: 0 0 18px;
+  font-size: clamp(34px, 4.5vw, 58px);
+  line-height: 1.04;
+  letter-spacing: -0.012em;
+  color: #fff;
+  margin: 0 0 20px;
+  max-width: 10.5em;
   text-wrap: balance;
 }
 .land-copy > p {
   font-size: 17px;
   line-height: 1.55;
-  color: var(--text2);
-  max-width: 33em;
-  margin: 0 0 26px;
+  color: #cdd0d7;
+  margin: 0 0 28px;
+}
+.land-copy > .notice {
+  margin: 0 0 20px;
+  font-size: 14px;
 }
 .land-signin {
   width: auto;
   display: inline-flex;
-  height: 52px;
-  padding: 0 26px;
+  height: 54px;
+  padding: 0 28px;
   font-size: 16.5px;
   border-radius: 13px;
   text-decoration: none;
 }
+.land-setup {
+  width: 100%;
+  padding: 20px 22px;
+  border-radius: 14px;
+  border: 1px solid #ffffff24;
+  background: #1c1e22f2;
+  color: #cdd0d7;
+}
+.land-setup h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  line-height: 1.35;
+  color: #fff;
+}
+.land-setup ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 12px;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.land-setup a {
+  color: #8ab8ff;
+}
+.land-setup .copy-row {
+  margin-top: 8px;
+}
 .land-copy > p.land-fine {
-  font-size: 13px;
-  color: var(--text3);
-  margin: 14px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #a4a8b1;
+  max-width: 420px;
+  margin: 16px 0 0;
 }
-.land-phone {
-  justify-self: center;
-  width: min(300px, 78vw);
-  padding: 9px;
-  border-radius: 46px;
+.land-how {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  padding-top: 40px;
+  padding-bottom: 72px;
+}
+.land-how figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--bg1);
+}
+.land-how figcaption {
+  order: -1;
+  padding: 26px 26px 22px;
+}
+.land-screen {
+  margin: 0 auto;
+  width: min(78%, 280px);
+  padding: 7px 7px 0;
+  border-radius: 34px 34px 0 0;
   background: #0c0d10;
-  box-shadow: 0 0 0 1.5px #3c4049, 0 34px 80px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 1.5px #3c4049;
 }
-.land-phone img {
+.land-screen img {
   display: block;
   width: 100%;
   height: auto;
-  border-radius: 38px;
+  border-radius: 27px 27px 0 0;
 }
-.land-steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 40px;
-  padding: 34px 0 38px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.land-steps b,
+.land-how b,
 .land-need h2,
 .connect-notes h2 {
   font-family: Fredoka, Inter, sans-serif;
   font-weight: 600;
-  font-size: 19px;
+  font-size: 20px;
 }
-.land-steps p {
+.land-how p {
   margin: 6px 0 0;
   font-size: 14.5px;
   line-height: 1.55;
   color: var(--text2);
 }
 .land-need {
-  padding: 38px 0 60px;
-  max-width: 660px;
+  padding-top: 8px;
+  padding-bottom: 64px;
   font-size: 15px;
   line-height: 1.6;
   color: var(--text2);
@@ -117,6 +209,10 @@
 .land-need h2 {
   margin: 0 0 10px;
   color: var(--text);
+}
+.land-need p,
+.land-need li {
+  max-width: 660px;
 }
 .land-need ul,
 .land-doc ul {
@@ -134,6 +230,7 @@
   justify-content: space-between;
   padding-top: 20px;
   padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
   color: var(--text3);
   font-size: 12.5px;
 }
@@ -265,7 +362,7 @@
   place-items: center;
   font: 600 15px Fredoka, Inter, sans-serif;
   color: #132;
-  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
+  background: var(--brand-1);
 }
 .connect-steps b {
   font-size: 16px;
@@ -343,19 +440,103 @@
   padding: 0 18px;
   font-size: 14px;
 }
-.claude-app summary {
-  cursor: pointer;
+.connect-steps em {
+  font-style: normal;
   font-weight: 600;
-  font-size: 14px;
+  color: var(--text);
 }
-.claude-app p,
-.claude-app ol {
-  color: var(--text2);
-  font-size: 13.5px;
+.connect-fine {
+  margin: 0;
+  color: var(--text3);
+  font-size: 13px;
   line-height: 1.55;
 }
-.claude-app ol {
-  padding-left: 20px;
+.ways {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.way {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 16px;
+  border-radius: 14px;
+  text-align: left;
+  background: var(--bg1);
+  border: 1.5px solid var(--line);
+}
+.way b {
+  font-size: 15px;
+}
+.way > span:not(.glyph) {
+  grid-column: 1 / -1;
+  color: var(--text2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.way .glyph {
+  color: var(--text2);
+}
+.way:hover {
+  border-color: var(--line2);
+}
+.way.on {
+  border-color: var(--brand-1);
+}
+.way.on .glyph {
+  color: var(--brand-1);
+}
+.handoff {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.handoff-text {
+  margin: 0 0 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg0);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.handoff .btn {
+  height: 46px;
+  justify-content: center;
+  gap: 8px;
+  font-size: 15px;
+  text-decoration: none;
+}
+.handoff .small {
+  margin: 0;
+  line-height: 1.5;
+}
+.people-add {
+  display: flex;
+  gap: 10px;
+}
+.people-add input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  font-size: 16px;
+}
+.people-add .btn {
+  height: 42px;
+  padding: 0 20px;
+}
+.person-face {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--bg3);
+  font: 600 17px Fredoka, Inter, sans-serif;
 }
 .connect-notes {
   color: var(--text2);
@@ -402,21 +583,62 @@
 }
 
 @media (max-width: 820px) {
+  .land-head,
+  .land-copy,
+  .land-how,
+  .land-need,
+  .land-foot,
+  .land > main.land-doc {
+    padding-left: max(20px, env(safe-area-inset-left));
+    padding-right: max(20px, env(safe-area-inset-right));
+  }
   .land-hero {
-    grid-template-columns: 1fr;
-    gap: 36px;
-    padding: 14px 0 48px;
+    min-height: 0;
+  }
+  .land-art {
+    bottom: auto;
+    height: min(94vw, 480px);
+  }
+  .land-art img {
+    object-position: 50% 30%;
+  }
+  .land-art::after {
+    background: linear-gradient(0deg, var(--bg0) 0, rgba(24, 25, 28, 0.86) 9%, rgba(24, 25, 28, 0) 38%), linear-gradient(180deg, rgba(20, 30, 52, 0.5) 0, rgba(20, 30, 52, 0) 26%);
+  }
+  .land-head:not(.plain) {
+    height: calc(68px + env(safe-area-inset-top, 0px));
+  }
+  .land-head .btn {
+    display: none;
+  }
+  .land-copy {
+    margin-top: calc(min(94vw, 480px) - 68px - 46px);
+    padding-top: 0;
+    padding-bottom: 44px;
+  }
+  .land-copy > *,
+  .land-copy > p.land-fine {
+    max-width: none;
+  }
+  .land-copy h1 {
+    font-size: clamp(31px, 8.7vw, 44px);
+    margin-bottom: 12px;
+    max-width: none;
+  }
+  .land-copy > p {
+    font-size: 16px;
+    line-height: 1.5;
+    margin-bottom: 20px;
   }
   .land-signin {
     display: flex;
     width: 100%;
   }
-  .land-copy > p.land-fine {
-    text-align: center;
-  }
-  .land-steps {
-    grid-template-columns: 1fr;
-    gap: 22px;
+  .land-how {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding-top: 8px;
+    padding-bottom: 48px;
   }
 }
 @media (max-width: 700px), (pointer: coarse) and (max-width: 1000px) {
@@ -425,6 +647,9 @@
   }
   .connect h1 {
     font-size: 26px;
+  }
+  .ways {
+    grid-template-columns: 1fr;
   }
   .connect-state {
     flex-wrap: wrap;

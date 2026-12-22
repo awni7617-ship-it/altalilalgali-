@@ -1,7 +1,7 @@
 // Settings: how Claude builds (model, effort, snapshot), the skills library Claude follows
 // (switch guides on and off, pin them, write or import your own SKILL.md), and backups.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BUILTIN_SKILLS,
   cleanSkill,
@@ -19,18 +19,18 @@ import {
 } from '@shared/skills';
 import { normalizeSpeed, SPEEDS } from '@shared/livebuild';
 import { exportPlace } from '@shared/rbxlx';
-import { api, type AccountInfo, type AuthStatus } from '../api';
+import { api, type AccountInfo, type AuthStatus, type PeopleInfo, type Person } from '../api';
 import { AppHeader } from '../components/AppHeader';
 import { askConfirm } from '../components/Dialogs';
 import { Markdown } from '../components/Markdown';
 import { Modal } from '../components/Modal';
 import { fileBase, saveFile } from '../lib/files';
 import { loadSettings, saveSettings, useSettings } from '../lib/settings';
-import { isSite } from '../lib/site';
+import { isPrivate, isSite } from '../lib/site';
 import { storageKind, store } from '../local/store';
 import { Glyph, type GlyphName } from '../studio/icons';
 
-type Tab = 'skills' | 'claude' | 'storage' | 'account' | 'about';
+type Tab = 'skills' | 'claude' | 'storage' | 'people' | 'account' | 'about';
 const TABS: { id: Tab; label: string; icon: GlyphName; desc: string }[] = [
   { id: 'skills', label: 'Skills', icon: 'book', desc: 'Expert guides Claude follows' },
   { id: 'claude', label: 'Claude', icon: 'sparkle', desc: 'Model, effort and snapshots' },
@@ -38,6 +38,7 @@ const TABS: { id: Tab; label: string; icon: GlyphName; desc: string }[] = [
   { id: 'about', label: 'About', icon: 'light', desc: 'How Zest Studio works' },
 ];
 
+const PEOPLE_TAB: (typeof TABS)[number] = { id: 'people', label: 'People', icon: 'users', desc: 'Who can use this Zest' };
 const ACCOUNT_TAB: (typeof TABS)[number] = { id: 'account', label: 'Account', icon: 'user', desc: 'Sign out, delete your account' };
 
 const CAT_ICON: Record<SkillCat, string> = {
@@ -77,7 +78,7 @@ export function SettingsPage({ auth, path, navigate }: { auth: AuthStatus; path:
       </AppHeader>
       <div className="settings">
         <nav className="settings-nav" ref={nav}>
-          {(isSite() ? [...TABS.slice(0, 3), ACCOUNT_TAB, ...TABS.slice(3)] : TABS).map((t) => (
+          {(isSite() ? [...TABS.slice(0, 3), ...(isPrivate() ? [PEOPLE_TAB] : []), ACCOUNT_TAB, ...TABS.slice(3)] : TABS).map((t) => (
             <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => navigate(t.id === 'skills' ? '/settings' : `/settings/${t.id}`)}>
               <Glyph name={t.icon} size={17} />
               <span>
@@ -95,6 +96,8 @@ export function SettingsPage({ auth, path, navigate }: { auth: AuthStatus; path:
             <ClaudeSection />
           ) : tab === 'storage' ? (
             <StorageSection />
+          ) : tab === 'people' && isPrivate() ? (
+            <PeopleSection />
           ) : tab === 'account' && isSite() ? (
             <AccountSection />
           ) : tab === 'about' ? (
@@ -830,6 +833,118 @@ function StorageSection() {
 // ---- account (website only) -----------------------------------------------------------------
 
 const mb = (n: number) => (n < 1024 * 1024 ? 'under 1 MB' : `${Math.round(n / 1024 / 1024)} MB`);
+
+/** A private site: the owner adds friends by Roblox username. */
+function PeopleSection() {
+  const [info, setInfo] = useState<PeopleInfo | null>(null);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [added, setAdded] = useState('');
+  const [copied, setCopied] = useState(false);
+  useEffect(() => void api.people().then(setInfo, (e) => setErr((e as Error).message)), []);
+  const change = async (f: () => Promise<PeopleInfo>) => {
+    setBusy(true);
+    setErr('');
+    setAdded('');
+    try {
+      setInfo(await f());
+      return true;
+    } catch (e) {
+      setErr((e as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const row = (p: Person, note: string, end?: ReactNode) => (
+    <div className="set-row device" key={p.username}>
+      <span className="person-face" aria-hidden="true">
+        {(p.displayName || p.username)[0].toUpperCase()}
+      </span>
+      <div className="set-label">
+        <b>{p.displayName || p.username}</b>
+        <small>
+          @{p.username} · {note}
+        </small>
+      </div>
+      {end}
+    </div>
+  );
+  return (
+    <div className="set-section">
+      <div className="set-intro">
+        <div>
+          <h1>People</h1>
+          <p>Only the people on this list can sign in. Everyone has their own games and their own Claude; nobody sees yours.</p>
+        </div>
+      </div>
+      {err && (
+        <div className="notice err" role="alert">
+          {err}
+        </div>
+      )}
+      {added && (
+        <div className="notice ok" role="status">
+          @{added} can sign in now. Send them the link: {location.host}{' '}
+          <button
+            className="mini-btn"
+            onClick={() => {
+              void navigator.clipboard?.writeText(location.origin);
+              setCopied(true);
+            }}
+          >
+            {copied ? 'Copied' : 'Copy link'}
+          </button>
+        </div>
+      )}
+      {info?.mine && (
+        <div className="set-card">
+          <h3>Add a friend</h3>
+          <form
+            className="people-add"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const who = name.trim().replace(/^@/, '');
+              if (who && (await change(() => api.addPerson(who)))) {
+                setAdded(who);
+                setCopied(false);
+                setName('');
+              }
+            }}
+          >
+            <input className="wide-input" value={name} placeholder="Roblox username" aria-label="Roblox username" autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(e) => setName(e.target.value)} />
+            <button className="btn primary" disabled={busy || !name.trim()}>
+              {busy ? 'Adding…' : 'Add'}
+            </button>
+          </form>
+        </div>
+      )}
+      <div className="set-card">
+        {!info && !err && <p className="muted">Loading…</p>}
+        {info?.owner && row(info.owner, 'owner')}
+        {info?.players.map((p) =>
+          row(
+            p,
+            p.joined ? 'has joined' : 'hasn’t signed in yet',
+            info.mine && (
+              <button
+                className="btn"
+                disabled={busy}
+                onClick={async () => {
+                  if (await askConfirm(`Remove @${p.username}? They’re signed out at once. Their games stay saved in case you add them again.`, { ok: 'Remove', danger: true })) void change(() => api.removePerson(p.username));
+                }}
+              >
+                Remove
+              </button>
+            ),
+          ),
+        )}
+        {info && !info.players.length && <p className="muted">{info.mine ? 'Just you so far.' : 'Nobody else yet.'}</p>}
+      </div>
+    </div>
+  );
+}
 
 function AccountSection() {
   const [me, setMe] = useState<AccountInfo | null>(null);

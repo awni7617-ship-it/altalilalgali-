@@ -11,7 +11,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { cliLine, CONNECT_VERSION, makeCode, PROTOCOL, readCode, showCode, type ConnectClaude, type FromComputer, type ToComputer } from '../shared/connect';
 import type { AuthedRequest } from './auth';
 import type { ClaudeStatus, RunEnd, RunHandle, RunHooks, RunSpec } from './claudecode';
-import { LIMITS, PUBLIC_URL } from './config';
+import { CLOUD, LIMITS, PUBLIC_URL } from './config';
 import { allow, perIp, TOO_MANY } from './limits';
 import { userStore, type Device, type Store } from './storage';
 
@@ -247,7 +247,11 @@ function pickLink(uid: string, prefer?: string): Link | undefined {
 export type ConnectState = 'none' | 'offline' | 'no-claude' | 'signed-out' | 'ready';
 
 /** How Claude is doing for this person, in the shape the pages know. */
-export async function computerStatus(store: Store, force = false): Promise<ClaudeStatus & { connect: ConnectState; device?: string }> {
+/** How building works for this person right now: a linked computer, and whether the Claude app has used Zest lately. */
+export async function computerStatus(store: Store, force = false): Promise<ClaudeStatus & { connect: ConnectState; device?: string; app: boolean }> {
+  return { ...(await linkStatus(store, force)), app: Date.now() - (store.getSettings().connectorUsedAt ?? 0) < 60 * 24 * 3600_000 };
+}
+async function linkStatus(store: Store, force: boolean): Promise<ClaudeStatus & { connect: ConnectState; device?: string }> {
   if (force) {
     await Promise.all(
       [...links.values()]
@@ -265,7 +269,7 @@ export async function computerStatus(store: Store, force = false): Promise<Claud
   const l = pickLink(store.uid);
   if (!l) {
     const devices = store.getSettings().devices ?? [];
-    if (!devices.length) return { installed: false, connect: 'none', message: 'Connect your Claude first: it runs on your own computer. Open the Connect page to set it up.' };
+    if (!devices.length) return { installed: false, connect: 'none', message: 'Connect your Claude first. Your phone is enough, or link a computer.' };
     const last = [...devices].sort((a, b) => (b.lastSeen ?? 0) - (a.lastSeen ?? 0))[0];
     return { installed: false, connect: 'offline', device: last.name, message: `${last.name} is offline. Turn it on and start zest-connect there, then try again.` };
   }
@@ -403,6 +407,7 @@ export function attachBridge(server: Server) {
         if (!alive) return ws.terminate();
         alive = false;
         ws.ping();
+        if (CLOUD) send(l, { t: 'ping' }); // Cloudflare can't ping: ask in words, and any answer counts
       }, 20_000);
       ws.on('message', (raw) => {
         try {

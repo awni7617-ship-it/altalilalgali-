@@ -11,9 +11,10 @@ import { normalizeSpeed } from '../shared/livebuild';
 import { cloneInst, Tx } from '../shared/doc';
 import { authRouter, requireUser, revokeRoblox, type AuthedRequest } from './auth';
 import { attachBridge, connectApi, connectRouter, isUserLinked, unlinkAll } from './bridge';
-import { canPublish, DATA_DIR, HOST, IS_PROD, LIMITS, PORT, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin, SITE } from './config';
+import { canPublish, CLOUD, DATA_DIR, HOST, IS_PROD, LIMITS, PORT, PRIVATE, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin, SITE } from './config';
 import { connectPackage } from './connectcli';
 import { allow, perIp, TOO_MANY } from './limits';
+import { addPlayer, isOwner, MAX_PLAYERS, people, removePlayer } from './players';
 import { isUserId, RobloxAvatars } from './roblox';
 import { ask, askOnce, claudeStatus, dropUser, EFFORTS, getUsage, isRunning, isUserBusy, MODELS, queueOf, runAccess, saveRuns, stopAll, stopRun, unqueue } from './claude';
 import { publishProject } from './publish';
@@ -70,7 +71,9 @@ function mcpContext(token: string): ToolContext | undefined {
   const store = SITE ? userStore(/^(\d+)-[0-9a-f]{40}$/.exec(token)?.[1] ?? '') : myStore();
   // Hashing both sides first makes the comparison take the same time whatever is sent.
   const same = !!store?.getSettings().connectorToken && crypto.timingSafeEqual(sha(token), sha(store.connectorToken()));
-  return same ? { store: store! } : undefined;
+  if (!same) return undefined;
+  store!.connectorUsed();
+  return { store: store! };
 }
 const sha = (v: string) => crypto.createHash('sha256').update(v).digest();
 
@@ -117,8 +120,9 @@ app.delete('/mcp/:token', notAllowed);
 app.use(authRouter());
 
 // ---- Site mode: linking people's computers -----------------------------------------------
+const startedAt = Date.now();
 app.get('/healthz', (_req, res) => {
-  res.json({ ok: true });
+  res.json({ ok: true, startedAt });
 });
 if (SITE) {
   app.use(connectRouter());
@@ -244,7 +248,7 @@ api.get('/projects/:id/thumbnail', (req, res) => {
     return;
   }
   res.setHeader('Cache-Control', 'no-cache');
-  res.sendFile(file);
+  res.type('jpg').send(fs.readFileSync(file));
 });
 
 api.post('/projects/:id/thumbnail', (req, res) => {
@@ -448,7 +452,7 @@ api.get('/roblox/file/:userId/:name', (req, res) => {
   }
   res.setHeader('Content-Type', f.type);
   res.setHeader('Cache-Control', 'private, max-age=86400');
-  res.sendFile(f.path);
+  res.send(fs.readFileSync(f.path));
 });
 
 api.get('/connector', (req, res) => {
@@ -463,7 +467,7 @@ api.get('/connector', (req, res) => {
 
 api.post('/connector/rotate', (req, res) => {
   const store = storeOf(req);
-  store.updateSettings({ connectorToken: undefined });
+  store.updateSettings({ connectorToken: undefined, connectorUsedAt: undefined });
   res.json({ url: `${PUBLIC_URL}/mcp/${store.connectorToken()}` });
 });
 
@@ -497,6 +501,42 @@ if (SITE) {
     deleteAccount(store);
     res.json({ ok: true });
   });
+
+  // A private site: who may use it. Everyone in it sees the list; only the owner changes it.
+  if (PRIVATE) {
+    const list = (req: Request) => ({ owner: people().owner, players: people().players.map((p) => ({ ...p, joined: !!p.userId && !!userStore(p.userId)?.account() })), mine: isOwner(storeOf(req).uid), max: MAX_PLAYERS });
+    const owner = (req: Request, res: Response, next: NextFunction) => (isOwner(storeOf(req).uid) ? next() : void res.status(403).json({ error: 'Only the owner can change who uses this Zest.' }));
+    api.get('/people', (req, res) => void res.json(list(req)));
+    api.post('/people', owner, slow('people', 20), async (req, res) => {
+      const username = String(req.body?.username ?? '').trim().replace(/^@/, '');
+      if (!/^\w{3,20}$/.test(username)) return void res.status(400).json({ error: 'Type their Roblox username: 3 to 20 letters, numbers or underscores.' });
+      try {
+        const asked = avatars.lookup(username).catch((e: Error) => {
+          if (/^No Roblox account/.test(e.message)) throw e;
+          return undefined; // Roblox can't be asked right now: their name is enough until they sign in
+        });
+        const who = await Promise.race([asked, new Promise<undefined>((r) => setTimeout(r, 5000))]);
+        addPlayer({ userId: who?.userId, username: who?.name ?? username, displayName: who?.displayName });
+        res.json(list(req));
+      } catch (e) {
+        res.status(400).json({ error: (e as Error).message });
+      }
+    });
+    api.delete('/people/:username', owner, (req, res) => {
+      const them = people().players.find((p) => p.username.toLowerCase() === String(req.params.username).toLowerCase());
+      const store = them?.userId ? userStore(them.userId) : undefined;
+      if (store) {
+        dropUser(store);
+        unlinkAll(store);
+        closeUser(store);
+        const a = store.account();
+        if (a) store.saveAccount({ ...a, sessions: a.sessions + 1 });
+        store.updateSettings({ connectorToken: undefined, connectorUsedAt: undefined });
+      }
+      if (them) removePlayer(them.username);
+      res.json(list(req));
+    });
+  }
 }
 
 app.use('/api', api);
@@ -517,7 +557,7 @@ app.use((err: Error & { status?: number; type?: string }, _req: Request, res: Re
 });
 
 // ---- Client ----------------------------------------------------------------------------
-const server = http.createServer(app);
+export const server = http.createServer(app);
 attachRealtime(server);
 if (SITE) attachBridge(server);
 
@@ -541,11 +581,10 @@ async function setupClient() {
   }
 }
 
-await setupClient();
 if (!SITE) myStore(); // reads the settings and marks builds a restart cut off
 setInterval(() => evictStores({ project: (id) => isRunning(id) || isOpenInBrowser(id), user: (uid) => isUserBusy(uid) || isUserLinked(uid) || isUserOnline(uid) }), 60_000).unref();
 
-server.listen(PORT, HOST, () => {
+function hello() {
   const local = `http://localhost:${PORT}`;
   if (SITE) {
     console.log(`\n  🍋 Zest website running at ${PUBLIC_URL}`);
@@ -562,7 +601,7 @@ server.listen(PORT, HOST, () => {
     if (!s.installed) console.log('     Claude: Claude Code CLI not found — npm install -g @anthropic-ai/claude-code');
     else console.log(`     Claude: ${s.version}${s.loggedIn === false ? ' — NOT signed in, run: claude auth login' : s.loggedIn ? ' (signed in)' : ''}`);
   });
-});
+}
 
 const shutdown = () => {
   // A website restarting (a new version) puts builds aside so they can be continued.
@@ -571,5 +610,13 @@ const shutdown = () => {
   flushAll();
   process.exit(0);
 };
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+
+if (CLOUD) {
+  // Cloudflare serves the pages and can stop us without a word: what builds are writing is kept as they go.
+  server.listen(PORT);
+  setInterval(saveRuns, 10_000);
+} else {
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  void setupClient().then(() => server.listen(PORT, HOST, hello));
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Zest Studio",
+  "short_name": "Zest",
+  "description": "Describe a Roblox game and walk around in it while it’s built.",
+  "id": "/",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#18191c",
+  "theme_color": "#18191c",
+  "icons": [
+    { "src": "/icon.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "/icon-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

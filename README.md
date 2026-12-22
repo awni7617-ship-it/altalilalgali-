@@ -97,6 +97,12 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
 - **Private.** It runs on your computer. It's locked to *your* Roblox account. Your projects are plain files
   in `data/`.
 
+## Zest as your own website, for free
+
+Put Zest online for yourself and the friends you add, on Cloudflare's free plan, and use it from any phone or computer. No
+server to rent and nothing to keep running at home. You can set it up from a phone.
+**[Step-by-step guide: docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)**
+
 ## Zest as a website for everyone
 
 The same code can run as a public website: people sign in with their own Roblox account, connect their own Claude by
@@ -300,6 +306,7 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 | `CLAUDE_MODEL` | Default model (`sonnet`) |
 | `CLAUDE_BIN` | Full path to `claude` if it isn't on your PATH |
 | `DATA_DIR` | Where projects are stored (default `./data`) |
+| `ZEST_PRIVATE` | On a website, `1` lets in only the owner and the people they add (Settings → People) |
 | `ZEST_KEEP_AWAKE` | `0` lets the computer go to sleep even while Claude is building |
 
 ## Good to know
@@ -328,12 +335,14 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 npm run dev        # server + hot-reloading client on http://localhost:3000
 npm test           # .rbxlx round-trip, document, effects, skills, thumbnail, avatar, build-record and website tests
 npm run typecheck
+npm run test:cloudflare   # the website tests again, on Cloudflare's own runtime
 ```
 
 - `server/`: Express + WebSocket server, Roblox OAuth, project storage, the Claude Code runner
   (`claude.ts`), and the MCP tools Claude uses (`tools.ts`).
 - `connect/`: `zest-connect`, the program that runs a person's own Claude Code for the website (`server/bridge.ts` is
   the other end).
+- `server/cloudflare/`: what lets the same server run on Cloudflare's free plan (files in a database, live connections).
 - `shared/`: the place model, Roblox class/property definitions, `.rbxlx` import/export, templates.
 - `client/`: React UI. The 3D engine (three.js) is in `client/src/studio/engine/`.
 - `client/src/local/`: the artifact build's browser-only backend: storage (`store.ts`), the local API

@@ -1,7 +1,8 @@
 # Put Zest online for everyone
 
 This turns Zest into a public website: people sign in with their own Roblox account, connect their own Claude, and
-build from any device. (For a studio only you use, follow the main [README](../README.md) instead.)
+build from any device. For only you and a few friends, the free way is simpler: [CLOUDFLARE.md](CLOUDFLARE.md). For a
+studio on your own computer, follow the main [README](../README.md).
 
 ## How it works
 

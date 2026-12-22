@@ -211,10 +211,7 @@
   font-family: Fredoka, Inter, sans-serif;
   font-size: 22px;
   line-height: 1.1;
-  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--brand-1);
 }
 .set-stats span {
   color: var(--text3);
@@ -846,8 +843,8 @@
   width: 24px;
   height: 24px;
   border-radius: 7px;
-  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
-  color: #123;
+  background: var(--brand-1);
+  color: #1d2413;
   font-size: 13px;
 }
 .th-claude textarea {
@@ -2036,13 +2033,21 @@ html.play-lock body {
   border-radius: 12px;
   font-weight: 700;
   gap: 8px;
-  background: linear-gradient(135deg, var(--brand-1), var(--brand-2));
-  color: #13221a;
+  background: var(--brand-1);
+  color: #1d2413;
   border: 0;
   white-space: nowrap;
 }
+.hero-prompt .build-btn .glyph {
+  color: inherit;
+}
+.hero-prompt .build-btn:hover:not(:disabled) {
+  background: #ffe06b;
+}
 .hero-prompt .build-btn:disabled {
-  opacity: 0.45;
+  opacity: 1;
+  color: var(--text3);
+  background: var(--bg3);
 }
 .hero-ideas {
   display: flex;

@@ -1,12 +1,14 @@
 // A whole website on this computer for the tests: a stand-in for Roblox's sign-in, the server in
 // site mode, and people who sign in to it.
 
+import { buildSync } from 'esbuild';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 export const FAKE_CLAUDE = path.join(ROOT, 'tests', 'site', 'claude.cjs');
@@ -60,6 +62,8 @@ export interface Site {
   restart(): Promise<void>;
   stop(): void;
   log(): string;
+  /** Accounts that still have files. */
+  accountsKept(): string[];
 }
 
 export class Person {
@@ -82,6 +86,47 @@ export class Person {
   post = async (p: string, body: unknown = {}) => (await this.req('POST', p, body)).data;
 }
 
+/** ZEST_TEST_HOST=cloudflare: the same tests on Cloudflare's own runtime (after npm run build:cloudflare). */
+export const ON_CLOUDFLARE = process.env.ZEST_TEST_HOST === 'cloudflare';
+
+/** How the site is started: the server itself, or Cloudflare's runtime with the built worker. */
+function siteCommand(dataDir: string, port: number, env: Record<string, string>): { args: string[]; env: NodeJS.ProcessEnv } {
+  if (!ON_CLOUDFLARE) return { args: ['--import', 'tsx', 'server/index.ts'], env: { ...process.env, ...env } };
+  const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'wrangler.jsonc'), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
+  delete config.build; // built once, before the tests
+  delete config.$schema;
+  // The built worker, plus a way to put it to sleep whenever a test wants (Cloudflare does it after minutes of quiet).
+  // (In a folder of its own: the tool starts the site again whenever something changes next to it.)
+  const main = path.join(dataDir, 'app', 'worker.js');
+  buildSync({
+    stdin: {
+      resolveDir: ROOT,
+      contents: `import worker, { Zest as Real } from './${config.main}';
+        let naps = 0;
+        export class Zest extends Real {
+          async fetch(req) {
+            if (new URL(req.url).pathname !== '/healthz/nap') return super.fetch(req);
+            naps++;
+            setTimeout(() => this.ctx.abort('nap'), 50);
+            return Response.json({ naps });
+          }
+        }
+        export default worker;`,
+    },
+    bundle: true, format: 'esm', platform: 'neutral', outfile: main, external: ['cloudflare:*', 'node:*'], logLevel: 'error',
+  });
+  config.main = main;
+  config.assets.run_worker_first.push('/healthz/*');
+  config.assets.directory = path.join(ROOT, config.assets.directory);
+  const file = path.join(dataDir, 'app', 'wrangler.json');
+  fs.writeFileSync(file, JSON.stringify(config));
+  const vars = Object.entries(env).flatMap(([k, v]) => ['--var', `${k}:${v}`]);
+  return {
+    args: [path.join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), 'dev', '--config', file, '--port', String(port), '--ip', '127.0.0.1', '--persist-to', path.join(dataDir, 'state'), '--inspector-port', '0', ...vars],
+    env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CLOUDFLARE_CF_FETCH_ENABLED: 'false', CI: '1' },
+  };
+}
+
 export async function startSite(env: Record<string, string> = {}): Promise<Site> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zest-site-'));
   const roblox = fakeRoblox();
@@ -91,17 +136,14 @@ export async function startSite(env: Record<string, string> = {}): Promise<Site>
   let log = '';
   let child: ChildProcess | undefined;
   const start = async () => {
-    child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-      cwd: ROOT,
-      env: {
-        ...process.env, ZEST_SITE: '1', HOST: '127.0.0.1', PORT: String(port), PUBLIC_URL: url, DATA_DIR: dataDir, NODE_ENV: 'production', SESSION_SECRET: 'test-secret',
-        ROBLOX_CLIENT_ID: 'id', ROBLOX_CLIENT_SECRET: 'secret', ROBLOX_OAUTH_URL: `http://127.0.0.1:${(roblox.server.address() as AddressInfo).port}`, ...env,
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
+    const cmd = siteCommand(dataDir, port, {
+      ZEST_SITE: '1', ZEST_PRIVATE: '0', HOST: '127.0.0.1', PORT: String(port), PUBLIC_URL: url, DATA_DIR: dataDir, NODE_ENV: 'production', SESSION_SECRET: 'test-secret',
+      ROBLOX_CLIENT_ID: 'id', ROBLOX_CLIENT_SECRET: 'secret', ROBLOX_OAUTH_URL: `http://127.0.0.1:${(roblox.server.address() as AddressInfo).port}`, ...env,
     });
+    child = spawn(process.execPath, cmd.args, { cwd: ROOT, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout!.on('data', (c) => (log += c));
     child.stderr!.on('data', (c) => (log += c));
-    await until('the site to start', () => fetch(`${url}/healthz`).then((r) => r.ok, () => false), 25_000);
+    await until('the site to start', () => fetch(`${url}/healthz`, { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false), 25_000);
   };
   await start();
   const stop = () =>
@@ -114,6 +156,15 @@ export async function startSite(env: Record<string, string> = {}): Promise<Site>
     url,
     dataDir,
     log: () => log,
+    accountsKept() {
+      if (!ON_CLOUDFLARE) return fs.readdirSync(path.join(dataDir, 'users'));
+      const dir = path.join(dataDir, 'state', 'v3', 'do');
+      const file = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).find((f) => /[0-9a-f]{64}\.sqlite$/.test(f))!;
+      const db = new DatabaseSync(path.join(dir, file), { readOnly: true });
+      const rows = db.prepare('SELECT path FROM files').all() as { path: string }[];
+      db.close();
+      return [...new Set(rows.flatMap((r) => /^\/data\/users\/(\d+)\//.exec(r.path)?.[1] ?? []))];
+    },
     async signIn(id) {
       const go = await fetch(`${url}/auth/roblox?next=/connect`, { redirect: 'manual' });
       const tmp = go.headers.getSetCookie()[0].split(';')[0];

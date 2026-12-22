@@ -14,6 +14,20 @@ const base64Files = {
   },
 };
 
+/** Website only: home screen icons, and what a shared link looks like. */
+const siteHead = {
+  name: 'site-head',
+  transformIndexHtml: () => [
+    { tag: 'link', attrs: { rel: 'manifest', href: '/site.webmanifest' }, injectTo: 'head' as const },
+    { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }, injectTo: 'head' as const },
+    { tag: 'meta', attrs: { name: 'description', content: 'Describe a Roblox game and walk around in it while your own Claude builds it.' }, injectTo: 'head' as const },
+    { tag: 'meta', attrs: { property: 'og:title', content: 'Zest Studio' }, injectTo: 'head' as const },
+    { tag: 'meta', attrs: { property: 'og:description', content: 'Describe a Roblox game. Walk around in it while it’s built.' }, injectTo: 'head' as const },
+    { tag: 'meta', attrs: { property: 'og:image', content: '/share.jpg' }, injectTo: 'head' as const },
+    { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' }, injectTo: 'head' as const },
+  ],
+};
+
 // `vite build --mode artifact` builds the claude.ai artifact (no server; see client/src/local)
 // into dist/artifact.
 export default defineConfig(({ mode }) => {
@@ -23,7 +37,7 @@ export default defineConfig(({ mode }) => {
     base: artifact ? './' : '/',
     // Pictures for the website's front page; the artifact has no use for them.
     publicDir: artifact ? false : 'public',
-    plugins: [react(), base64Files],
+    plugins: [react(), base64Files, ...(artifact ? [] : [siteHead])],
     define: { __ARTIFACT__: JSON.stringify(artifact) },
     resolve: {
       alias: { '@shared': path.resolve(import.meta.dirname, 'shared') },

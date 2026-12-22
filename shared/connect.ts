@@ -4,7 +4,7 @@
 // ask it for one thing: run Claude Code on a message with the website's own game tools.
 
 export const PROTOCOL = 1;
-export const CONNECT_VERSION = '1.0.0';
+export const CONNECT_VERSION = '1.1.0';
 
 export interface ConnectClaude {
   installed: boolean;
@@ -34,11 +34,14 @@ export type ToComputer =
   | { t: 'ack'; id: string; seq: number }
   /** Look at Claude Code again. */
   | { t: 'check' }
+  /** Still there? (Only from websites that can't ping the usual way.) */
+  | { t: 'ping' }
   | { t: 'bye'; why: string; unlinked?: boolean };
 
 export type FromComputer =
   | { t: 'hello'; protocol: number; version: string; claude: ConnectClaude; runs: { id: string; seq: number }[] }
   | { t: 'claude'; claude: ConnectClaude }
+  | { t: 'pong' }
   | { t: 'line'; id: string; seq: number; line: string }
   | { t: 'end'; id: string; seq: number; code: number | null; stderr: string; error?: string };
 
