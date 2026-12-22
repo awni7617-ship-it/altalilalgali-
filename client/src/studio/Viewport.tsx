@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ls } from '../lib/ls';
 import { api } from '../api';
 import { setSpawnPointProvider } from './actions';
 import { editor, useEditorUI } from './editor';
-import { PlayMode } from './engine/play';
 import { StudioScene } from './engine/scene';
 import { GuiOverlay } from './GuiOverlay';
 import { openContextMenu } from './ContextMenu';
+
+const GameView = lazy(() => import('../game/view/GameView'));
 
 let activeScene: StudioScene | undefined;
 export const getScene = () => activeScene;
@@ -14,13 +15,12 @@ export const getScene = () => activeScene;
 /** Where the camera was when the view closed (switching to the thumbnail designer and back). */
 let lastPose: { projectId: string; shot: ReturnType<StudioScene['getShot']> } | null = null;
 
-export function Viewport() {
+export function Viewport({ projectId, name }: { projectId: string; name: string }) {
   const host = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ a: { x: number; y: number }; b: { x: number; y: number } } | null>(null);
   const playing = useEditorUI((s) => s.playing);
   const tool = useEditorUI((s) => s.tool);
   const meta = useEditorUI((s) => s.meta);
-  const playRef = useRef<PlayMode | undefined>(undefined);
 
   useEffect(() => {
     const el = host.current!;
@@ -171,23 +171,15 @@ export function Viewport() {
       canvas.removeEventListener('dblclick', onDbl);
       canvas.removeEventListener('pointerleave', onLeave);
       editor.setScreenshotHandler(undefined);
-      playRef.current?.stop();
       scene.dispose();
       activeScene = undefined;
     };
   }, []);
 
   useEffect(() => {
-    const scene = activeScene;
-    if (!scene) return;
-    if (playing) {
-      playRef.current = new PlayMode(scene);
-      playRef.current.start();
-    } else {
-      playRef.current?.stop();
-      playRef.current = undefined;
-    }
+    if (activeScene) activeScene.paused = playing;
   }, [playing]);
+  const stop = () => useEditorUI.getState().set({ playing: false });
 
   return (
     <div className={`viewport tool-${tool}`} ref={host}>
@@ -204,10 +196,19 @@ export function Viewport() {
         />
       )}
       {playing && (
-        <div className="play-banner">
-          <b>Walk preview</b> · WASD to move · Space to jump · drag to look · scripts don't run here — test gameplay in Roblox Studio
-          <button onClick={() => useEditorUI.getState().set({ playing: false })}>Stop</button>
-        </div>
+        <Suspense fallback={<div className="viewport-loading">Starting your game…</div>}>
+          <GameView
+            embedded
+            projectId={projectId}
+            name={name}
+            building={false}
+            onStop={stop}
+            onFix={(text) => {
+              const ui = useEditorUI.getState();
+              ui.set({ playing: false, ask: text, panels: { ...ui.panels, ai: true } });
+            }}
+          />
+        </Suspense>
       )}
       {!meta && <div className="viewport-loading">Loading game…</div>}
       <ViewHints />

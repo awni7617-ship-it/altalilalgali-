@@ -467,6 +467,14 @@ export function AIPanel() {
       setChosen(skills);
     }
   };
+  // "Ask Claude to fix it" from Play.
+  const ask = useEditorUI((s) => s.ask);
+  useEffect(() => {
+    if (!ask || !projectId || !settings) return;
+    useEditorUI.getState().set({ ask: '' });
+    void send(ask);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask, projectId, settings]);
 
   const stop = () => projectId && void api.stopAI(projectId);
 

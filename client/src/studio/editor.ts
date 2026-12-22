@@ -564,6 +564,8 @@ interface UIState {
   showGui: boolean;
   showGrid: boolean;
   playing: boolean;
+  /** Something to send to Claude as soon as its panel can (the game's script errors, after Play). */
+  ask: string;
   logs: LogLine[];
   renaming: string | null;
   setMeta(m: ProjectMeta): void;
@@ -607,6 +609,7 @@ export const useEditorUI = create<UIState>((set, get) => ({
   showGui: saved.showGui ?? true,
   showGrid: saved.showGrid ?? false,
   playing: false,
+  ask: '',
   logs: [],
   renaming: null,
   setMeta: (meta) => set({ meta }),

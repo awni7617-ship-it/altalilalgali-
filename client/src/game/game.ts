@@ -10,7 +10,7 @@ import { LuaError, LuaFunction, LuaTable, type NativeFn, typeName } from '@share
 import { type Thread, VM, Yield } from '@shared/luau/vm';
 import type { Proto } from '@shared/luau/compiler';
 import type { Doc, Inst } from '@shared/types';
-import { CFrame, enumItem, Font, fromDegrees, installTypes, Vector3 } from './datatypes';
+import { CFrame, enumItem, Font, fromDegrees, installTypes, toEnum, Vector3 } from './datatypes';
 import { Instance, inst as wantInst, makeInstance, Part } from './instance';
 import { type ClassInfo, classInfo, fromDoc } from './reflect';
 import { installTask, Scheduler } from './sched';
@@ -80,6 +80,7 @@ export class Game {
   private tagSignals = new Map<string, Signal>();
   /** For the view: what changed since it last looked. null: everything. */
   readonly touched = new Map<Instance, Set<string> | null>();
+  /** Things that came, went or moved to another parent. */
   readonly shuffled = new Set<Instance>();
   /** Parts that only moved. */
   readonly slid = new Set<Part>();
@@ -213,15 +214,33 @@ export class Game {
       if (pr.set) pr.set(n, val);
       else n.p[d.name] = val;
     }
+    // Zest saves every SurfaceGui this way (see shared/rbxlx.ts).
+    if (i.cls === 'SurfaceGui') n.p.SizingMode = enumItem('SurfaceGuiSizingMode', 'PixelsPerStud');
+    // Imported places keep what Zest has no editor for as Roblox wrote it.
+    if (typeof p.__extra === 'string')
+      for (const [, , key, text] of p.__extra.matchAll(/<(bool|token|int|float|double|string) name="(\w+)">([^<]*)<\/\1>/g)) {
+        const pr = n.cls.prop(key);
+        if (!pr || pr.type === 'r') continue;
+        try {
+          const v = pr.type === 'b' ? text === 'true' : pr.type === 'n' ? Number(text) : pr.type === 's' ? text : pr.type[0] === 'e' ? toEnum(pr.type.slice(1), Number(text), key) : undefined;
+          if (v === undefined || Number.isNaN(v)) continue;
+          if (pr.set) pr.set(n, v);
+          else n.p[key] = v;
+        } catch {
+          /* newer than this list of Roblox's enums */
+        }
+      }
   }
 
   // ---- hooks from the objects ---------------------------------------------------------------
 
   entered(i: Instance, zone: Instance) {
+    this.shuffled.add(i);
     if (i.tags) for (const t of i.tags) this.tagIn(i, t);
     for (const h of i.cls.hooks) h.enter?.(i, zone);
   }
   left(i: Instance, zone: Instance) {
+    this.shuffled.add(i);
     if (i.tags) for (const t of i.tags) this.tagOut(i, t);
     for (const h of i.cls.hooks) h.leave?.(i, zone);
   }
@@ -483,6 +502,10 @@ export class Game {
     this.over = true;
     this.running = false;
     this.vm.stopped = true;
+  }
+  /** Don't write anything more to the player's saves. */
+  forget() {
+    this.opts.store = undefined;
   }
   kicked = '';
   kick(message: string) {

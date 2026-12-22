@@ -107,6 +107,13 @@ for n in list(keep):
         keep[s] = C[s]
         s = C[s][2]
 
+# Defaults the database doesn't know, where "false" or 0 would be wrong.
+FIX = {
+    ('WeldConstraint', 'Enabled'): True, ('Team', 'AutoColorCharacters'): True, ('TextSource', 'CanSend'): True,
+    ('Player', 'Neutral'): True, ('Player', 'AutoJumpEnabled'): True, ('Player', 'DevEnableMouseLock'): True, ('Player', 'CanLoadCharacterAppearance'): True,
+    ('UserInputService', 'MouseIconEnabled'): True, ('UserInputService', 'MouseDeltaSensitivity'): 1,
+    ('GuiService', 'TouchControlsEnabled'): True, ('GuiService', 'AutoSelectGuiEnabled'): True, ('GuiService', 'GuiNavigationEnabled'): True,
+}
 ZERO = {'b': False, 's': '', 'n': 0, 'v3': [0, 0, 0], 'v2': [0, 0], 'c3': [0, 0, 0], 'u2': [0, 0, 0, 0], 'u1': [0, 0], 'cf': [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]}
 kids = collections.defaultdict(list)
 for n, c in keep.items():
@@ -132,7 +139,7 @@ for n, c in keep.items():
         for l in leaves(n):
             if p in keep[l][4]:
                 seen[json.dumps(default(code, keep[l][4][p]))] += 1
-        d = json.loads(seen.most_common(1)[0][0]) if seen else None
+        d = json.loads(seen.most_common(1)[0][0]) if seen else FIX.get((n, p))
         props[p] = [('-' if access == 'Read' or 'ReadOnly' in tags else '') + code] + ([] if d is None or d == ZERO.get(code) else [d])
         declared[(n, p)] = d if d is not None else ZERO.get(code)
     body = decl.get(n, '')

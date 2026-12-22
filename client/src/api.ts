@@ -229,6 +229,7 @@ const serverApi = {
   signOutEverywhere: () => req('POST', '/api/account/signout-everywhere'),
   deleteAccount: (username: string) => req('POST', '/api/account/delete', { username }),
   /** Your Roblox avatar (signed-in account, or any account by @username): public info only. */
+  robloxPictures: (ids: string[]) => req<Record<string, string>>('POST', '/api/roblox/images', { ids }),
   robloxAvatar: (body: { username?: string; refresh?: boolean }) => req<RobloxAvatarInfo>('POST', '/api/roblox/avatar', body),
 };
 

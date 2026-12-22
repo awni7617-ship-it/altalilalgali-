@@ -183,6 +183,14 @@ export class PlayWorld {
     }
   }
 
+  /** Hold still while the real game runs in front of this. */
+  set paused(on: boolean) {
+    this.view.paused = on;
+    input.x = input.y = 0;
+    input.jump = false;
+    input.keys.clear();
+  }
+
   /** Where you are, for Claude ("build it right here"). */
   where(): number[] {
     const p = this.player.pos;

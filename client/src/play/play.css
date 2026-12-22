@@ -214,6 +214,26 @@ html.play-lock body {
   border-color: transparent;
   color: #13221a;
 }
+.pill-btn.play-btn {
+  padding: 0 17px 0 13px;
+  background: #35d07f;
+  color: #08301a;
+  font-size: 15px;
+  box-shadow: 0 4px 16px rgba(20, 160, 85, 0.45);
+}
+.pill-btn.play-btn:disabled {
+  opacity: 0.5;
+}
+.toast-btn.play-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #35d07f;
+  color: #08301a;
+}
+.play-loading.game {
+  z-index: 60;
+}
 .pill-btn:active {
   transform: scale(0.96);
 }

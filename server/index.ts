@@ -446,6 +446,12 @@ api.post('/roblox/avatar', slow('avatar', 12), async (req, res) => {
   }
 });
 
+// Pictures for a game's rbxassetid:// images, so they show up when you play it here.
+api.post('/roblox/images', slow('images', 60), async (req, res) => {
+  const ids = (Array.isArray(req.body?.ids) ? (req.body.ids as unknown[]) : []).map(String).filter(isUserId).slice(0, 50);
+  res.json(ids.length ? await avatars.images(ids).catch(() => ({})) : {});
+});
+
 api.get('/roblox/file/:userId/:name', (req, res) => {
   const f = avatars.file(String(req.params.userId), String(req.params.name));
   if (!f) {

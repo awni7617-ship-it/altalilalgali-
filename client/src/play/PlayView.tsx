@@ -2,7 +2,7 @@
 // you want in the box at the bottom; the bots fly off and build it while you walk around.
 // Built for a phone first (joystick, jump button, keyboard-aware prompt), works with a mouse.
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AGENTS, agentDef, describeTool, splitIdeas, type AgentId } from '@shared/agents';
 import type { ChatMessage } from '@shared/types';
 import type { AuthStatus } from '../api';
@@ -32,6 +32,10 @@ import { HandOff } from '../components/HandOff';
 import { YouPic } from '../components/YouPic';
 import './play.css';
 
+// The whole Luau engine and Roblox world: only loaded when someone presses Play.
+const loadGame = () => import('../game/view/GameView');
+const GameView = lazy(loadGame);
+
 // ---- little pieces ---------------------------------------------------------------------------
 
 const Dots = () => (
@@ -39,6 +43,11 @@ const Dots = () => (
     <circle cx="5" cy="12" r="2.2" fill="currentColor" />
     <circle cx="12" cy="12" r="2.2" fill="currentColor" />
     <circle cx="19" cy="12" r="2.2" fill="currentColor" />
+  </svg>
+);
+const PlayMark = ({ size = 18 }: { size?: number }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+    <path d="M7.5 4.8v14.4a1 1 0 0 0 1.5.86l12-7.2a1 1 0 0 0 0-1.72l-12-7.2a1 1 0 0 0-1.5.86Z" fill="currentColor" />
   </svg>
 );
 const Back = () => (
@@ -533,7 +542,7 @@ function PausedToast() {
   );
 }
 
-function DoneToast({ onChat }: { onChat: () => void }) {
+function DoneToast({ onChat, onPlay }: { onChat: () => void; onPlay: () => void }) {
   const last = usePlayChat((s) => s.lastDone);
   const undoable = usePlayChat((s) => s.undoable);
   const running = usePlayChat((s) => s.running);
@@ -542,7 +551,7 @@ function DoneToast({ onChat }: { onChat: () => void }) {
   useEffect(() => {
     if (!last || !last.edits) return;
     setShown(last.id);
-    const t = setTimeout(() => setShown(null), last.away ? 15000 : 9000);
+    const t = setTimeout(() => setShown(null), last.away ? 25000 : 16000);
     return () => clearTimeout(t);
   }, [last]);
   // Once the next build starts, the last one is old news.
@@ -555,6 +564,9 @@ function DoneToast({ onChat }: { onChat: () => void }) {
       <span className="toast-text">
         <b>{last.away ? 'Finished while you were away' : `Done${took ? ` in ${clock(took)}` : '!'}`}</b> {last.edits} change{last.edits === 1 ? '' : 's'}
       </span>
+      <button className="toast-btn play-now" onClick={onPlay}>
+        <PlayMark size={15} /> Play it
+      </button>
       <button className="toast-btn" onClick={onChat}>
         Chat
       </button>
@@ -666,6 +678,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   const [emotes, setEmotes] = useState(false);
   const [typing, setTyping] = useState(false);
   const [hint, setHint] = useState(true);
+  const [game, setGame] = useState(false);
   const [errShown, setErrShown] = useState('');
   const phone = useMemo(isPhone, []);
   const name = auth.user?.displayName || auth.user?.username || 'Player';
@@ -726,6 +739,25 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
     return () => clearTimeout(t);
   }, []);
 
+  // While you play the game, the building world behind it holds still (and saves the battery).
+  useEffect(() => {
+    if (world.current) world.current.paused = game;
+  }, [game]);
+  // Fetch the game player quietly once the page has settled, so Play starts right away.
+  useEffect(() => {
+    if (!meta) return;
+    const t = setTimeout(() => void loadGame().catch(() => undefined), 5000);
+    return () => clearTimeout(t);
+  }, [!!meta]);
+  const play = () => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    setMenu(false);
+    setSheet(false);
+    setEmotes(false);
+    setHint(false);
+    setGame(true);
+  };
+
   const doSend = (text: string) => {
     if (inApp) return setHandOff(text);
     const w = world.current;
@@ -766,6 +798,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
   }, [error]);
 
   const menuItems = [
+    { icon: 'play' as const, label: 'Play your game', sub: 'Everything works: scripts, coins, shops', on: play },
     { icon: 'upload' as const, label: 'Put it on Roblox', sub: 'Download the place file or publish', on: () => setRoblox(true) },
     { icon: 'download' as const, label: 'Download game', sub: '.rbxlx for Roblox Studio', on: () => void downloadPlace() },
     { icon: 'shape' as const, label: 'Export for Blender', sub: '.glb of every part, to model and animate', on: () => void downloadGlb(world.current?.view) },
@@ -779,7 +812,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
     { icon: 'home' as const, label: 'All games', on: () => navigate('/') },
   ];
 
-  const showControls = phone && !typing && !sheet;
+  const showControls = phone && !typing && !sheet && !game;
   const lastUser = [...messages].reverse().find((m) => m.role === 'user');
 
   return (
@@ -799,6 +832,9 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
           <small className={conn === 'online' ? '' : 'warn'}>{conn === 'offline' ? 'Offline · retrying' : conn === 'connecting' ? 'Joining…' : saving ? 'Saving…' : 'Saved'}</small>
         </div>
         <span className="grow" />
+        <button className="pill-btn play-btn" onClick={play} disabled={!meta} aria-label="Play your game">
+          <PlayMark size={16} /> Play
+        </button>
         {!phone && (
           <button className="pill-btn glass" onClick={() => navigate(`/studio/${projectId}`)}>
             <Glyph name="edit" size={15} /> Studio
@@ -807,9 +843,11 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
         <button className={`icon-round glass ${emotes ? 'on' : ''}`} onClick={() => setEmotes(!emotes)} aria-label="Emotes" aria-expanded={emotes}>
           <Smile />
         </button>
-        <button className="pill-btn glass accent" onClick={() => setRoblox(true)}>
-          <Glyph name="upload" size={15} /> {phone ? 'Roblox' : 'Put on Roblox'}
-        </button>
+        {!phone && (
+          <button className="pill-btn glass accent" onClick={() => setRoblox(true)}>
+            <Glyph name="upload" size={15} /> Put on Roblox
+          </button>
+        )}
         <button className="icon-round glass" onClick={() => setMenu(!menu)} aria-label="More">
           <Dots />
         </button>
@@ -839,7 +877,7 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
         {hint && !typing && (
           <div className="play-hint glass">{phone ? 'Left thumb walks · drag to look · tap anything to point at it' : 'WASD walk · Space jump · drag to look · click anything to point at it'}</div>
         )}
-        <DoneToast onChat={() => setSheet(true)} />
+        <DoneToast onChat={() => setSheet(true)} onPlay={play} />
         {errShown && (
           <div className="toast err" role="alert">
             <span className="toast-text">{limited ? 'You’ve hit your Claude usage limit. It resets soon; check the usage card.' : errShown}</span>
@@ -893,6 +931,27 @@ export function PlayView({ projectId, auth, navigate }: { projectId: string; aut
         </div>
       </div>
 
+      {game && (
+        <Suspense
+          fallback={
+            <div className="play-loading game">
+              <div className="spinner" />
+              <span>Starting your game…</span>
+            </div>
+          }
+        >
+          <GameView
+            projectId={projectId}
+            name={name}
+            building={running}
+            onStop={() => setGame(false)}
+            onFix={(text) => {
+              setGame(false);
+              doSend(text);
+            }}
+          />
+        </Suspense>
+      )}
       {sheet && <ChatSheet onClose={() => setSheet(false)} />}
       {menu && <Menu items={menuItems} onClose={() => setMenu(false)} />}
       {emotes && <EmoteTray onPick={(c) => world.current?.player.avatar.emote(c)} onClose={() => setEmotes(false)} />}

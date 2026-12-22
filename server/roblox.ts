@@ -54,6 +54,18 @@ export class RobloxAvatars {
     return Buffer.from(await res.arrayBuffer());
   }
 
+  private shown = new Map<string, string>();
+  /** Pictures of images on Roblox (rbxassetid://…), for games running in Play: id → picture URL. */
+  async images(ids: string[]): Promise<Record<string, string>> {
+    const want = ids.filter((id) => !this.shown.has(id));
+    if (want.length) {
+      const got = await this.json<{ data?: { targetId: number; state: string; imageUrl?: string }[] }>(`https://thumbnails.roblox.com/v1/assets?assetIds=${want.join(',')}&size=420x420&format=Png&isCircular=false`);
+      for (const d of got.data ?? []) if (d.imageUrl && /^https:\/\/[a-z0-9.-]+\.rbxcdn\.com\//.test(d.imageUrl)) this.shown.set(String(d.targetId), d.imageUrl);
+      while (this.shown.size > 2000) this.shown.delete(this.shown.keys().next().value!);
+    }
+    return Object.fromEntries(ids.flatMap((id) => (this.shown.has(id) ? [[id, this.shown.get(id)!]] : [])));
+  }
+
   /** @username → the account (public profile only). */
   async lookup(username: string): Promise<RobloxLink> {
     const name = username.trim().replace(/^@/, '');

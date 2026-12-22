@@ -224,8 +224,15 @@ export class Folks implements System {
     this.yaw -= dx;
     this.pitch = Math.max(-1.4, Math.min(1.3, this.pitch - dy));
   }
+  private on: Part | undefined;
+  private was = Vector3.zero;
+  /** How far whoever the camera follows has moved since the camera was placed. */
+  drift(): Vector3 {
+    return this.on?.zone ? this.on.cf.pos.sub(this.was) : Vector3.zero;
+  }
   camera(dt: number) {
     const cam = this.g.m.camera;
+    this.on = undefined;
     const type = (cam.get('CameraType') as EnumItem).name;
     if (type === 'Scriptable') return;
     if ((this.me.p.CameraMode as EnumItem | undefined)?.name === 'LockFirstPerson') this.dist = 0.5;
@@ -235,6 +242,8 @@ export class Folks implements System {
       const m = s.parent;
       const h = m?.child('Head');
       const r = walker(s).root();
+      this.on = r;
+      if (r) this.was = r.cf.pos;
       if (r) at = r.cf.pos.add(new Vector3(0, h instanceof Part ? Math.max(0.5, Math.min(12, (h.cf.y - r.cf.y) * 0.95)) : 1.5, 0)).add(r.cf.dir(s.get('CameraOffset') as Vector3));
     } else if (s instanceof Part) at = s.cf.pos;
     else if (s?.isA('Model')) at = this.g.m.world.pivot(s).pos;

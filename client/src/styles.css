@@ -1648,34 +1648,6 @@ select {
   height: 100%;
   object-fit: contain;
 }
-.play-banner {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 8px 7px 14px;
-  border-radius: 20px;
-  background: rgba(20, 21, 24, 0.85);
-  backdrop-filter: blur(6px);
-  font-size: 12px;
-  color: var(--text2);
-  white-space: nowrap;
-  box-shadow: var(--shadow);
-}
-.play-banner b {
-  color: var(--ok);
-}
-.play-banner button {
-  padding: 3px 12px;
-  border-radius: 12px;
-  background: #b93a3a;
-  color: #fff;
-  font-weight: 600;
-}
 .viewport-loading {
   position: absolute;
   inset: 0;

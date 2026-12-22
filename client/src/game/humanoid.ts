@@ -372,6 +372,24 @@ export class Walker implements Driver {
     this.goal = null;
     this.setState('Dead');
     this.hum.fire('Died');
+    if (this.hum.get('BreakJointsOnDeath') !== false) this.fall();
+  }
+
+  /** Come apart: every limb falls on its own, and the middle stays put for the camera. */
+  private fall() {
+    const m = this.model;
+    const r = this.root();
+    if (!m || !r || r.name !== 'HumanoidRootPart') return;
+    const v = this.vel;
+    r.set('Anchored', true);
+    for (const d of [...m.below()]) if (d.isA('JointInstance') && !(d.parent?.parent?.isA('Accessory') || d.parent?.parent?.isA('Tool'))) d.destroy();
+    if (m.x) m.x.broken = true;
+    for (const p of m.children) {
+      if (!(p instanceof Part) || p === r) continue;
+      p.p.CanCollide = true;
+      this.g.m.world.setVel(p, v.add(new Vector3(Math.random() * 10 - 5, Math.random() * 12, Math.random() * 10 - 5)));
+      this.g.dirty(p, 'Color');
+    }
   }
 
   // ---- seats ---------------------------------------------------------------------------------------
@@ -579,7 +597,7 @@ methods('Humanoid', {
 });
 declare module './game' {
   interface Modules {
-    anims?: { emote(h: Instance, name: string): void };
+    anims?: { emote(h: Instance, name: string): void; playing(h: Instance): { clip: string; speed: number; at: number } | undefined };
     tools?: { equip(h: Instance, t: Instance): void; unequip(h: Instance): void };
   }
 }

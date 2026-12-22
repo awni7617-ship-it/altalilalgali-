@@ -4,10 +4,9 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { isPart } from '@shared/classes';
-import { orientationToMatrix } from '@shared/cframe';
 import { getService } from '@shared/doc';
 import { boundsOf, isPartLike, partsUnder } from '@shared/geometry';
-import type { Inst } from '@shared/types';
+import type { Doc, Inst } from '@shared/types';
 import { editor, useEditorUI, type Tool } from '../editor';
 import { CameraController } from './camera';
 import { drawGui, layoutGui } from './guiLayout';
@@ -97,10 +96,37 @@ const FACES: Record<string, { n: number[]; u: number; v: number }> = {
   Right: { n: [1, 0, 0], u: 2, v: 1 },
 };
 
+/** The place a scene draws: the one being edited, or a running copy of it (game/view/mirror.ts). */
+export interface SceneSource {
+  readonly doc: Doc;
+  /** Where a part really is (a running game keeps that itself); without it, its Position and Orientation. */
+  pose?(id: string): Pose | undefined;
+  on(fn: (ids: Set<string> | 'all', source: 'local' | 'remote' | 'init') => void): () => void;
+}
+
+/** A position and a rotation (by rows), like a CFrame. */
+export type Pose = Record<'x' | 'y' | 'z' | 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i', number>;
+
 interface Visual {
   obj: THREE.Object3D;
   kind: 'part' | 'light' | 'overlay';
   matKey?: string;
+}
+
+function pose(mesh: THREE.Mesh, m: Pose) {
+  const s = mesh.scale;
+  mesh.matrix.set(m.a * s.x, m.b * s.y, m.c * s.z, m.x, m.d * s.x, m.e * s.y, m.f * s.z, m.y, m.g * s.x, m.h * s.y, m.i * s.z, m.z, 0, 0, 0, 1);
+  mesh.matrixWorld.copy(mesh.matrix);
+}
+
+/** Put a light where its part is; spot lights sit on their face and shine away from it. */
+function placeLight(light: THREE.PointLight | THREE.SpotLight, host: THREE.Mesh) {
+  light.position.setFromMatrixPosition(host.matrix);
+  if (!(light instanceof THREE.SpotLight)) return;
+  const n = light.userData.normal as THREE.Vector3;
+  light.position.copy(n).multiplyScalar(0.5).applyMatrix4(host.matrix);
+  light.target.position.copy(n).transformDirection(host.matrix).add(light.position);
+  light.target.updateMatrixWorld();
 }
 
 let spawnTex: THREE.Texture | undefined;
@@ -166,8 +192,13 @@ export class StudioScene {
   /** Called after each frame is drawn on screen (the thumbnail designer copies it). */
   afterRender?: () => void;
   private shooting = false;
+  /** Draw nothing for now (something else has the screen). */
+  paused = false;
 
-  constructor(private container: HTMLElement) {
+  constructor(
+    private container: HTMLElement,
+    private src: SceneSource = editor,
+  ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -250,7 +281,7 @@ export class StudioScene {
     this.resize();
 
     this.disposeFns.push(
-      editor.on((ids, source) => {
+      src.on((ids, source) => {
         if (ids === 'all') this.syncAll(source === 'init');
         else this.sync(ids);
       }),
@@ -298,6 +329,7 @@ export class StudioScene {
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.lastT) / 1000);
     this.lastT = now;
+    if (this.paused) return;
     let animate = false;
     if (this.tick) {
       animate = this.tick(dt);
@@ -317,7 +349,7 @@ export class StudioScene {
   private renderFrame() {
     this.sky.position.copy(this.camera.position);
     // Shadow camera follows what you're looking at.
-    const focus = this.camera.position.clone().addScaledVector(this.cam.forward(), 60);
+    const focus = this.camera.position.clone().addScaledVector(this.camera.getWorldDirection(new THREE.Vector3()), 60);
     focus.set(Math.round(focus.x / 8) * 8, 0, Math.round(focus.z / 8) * 8);
     const dir = this.sunDir.clone();
     this.sun.target.position.copy(focus);
@@ -333,14 +365,14 @@ export class StudioScene {
     let cur: Inst | undefined = inst;
     while (cur) {
       if (cur.cls === 'Workspace') return true;
-      cur = cur.parent ? editor.doc.inst[cur.parent] : undefined;
+      cur = cur.parent ? this.src.doc.inst[cur.parent] : undefined;
     }
     return false;
   }
 
   private syncAll(fromInit: boolean) {
     for (const id of [...this.visuals.keys()]) this.removeVisual(id);
-    for (const id in editor.doc.inst) this.syncOne(id);
+    for (const id in this.src.doc.inst) this.syncOne(id);
     this.updateEnvironment();
     if (fromInit) this.resetCamera();
     this.updateSelection();
@@ -352,10 +384,10 @@ export class StudioScene {
     let env = false;
     for (const id of ids) {
       todo.add(id);
-      const inst = editor.doc.inst[id];
+      const inst = this.src.doc.inst[id];
       if (!inst) continue;
       if (inst.cls === 'Lighting' || inst.cls === 'Sky' || inst.cls === 'Atmosphere') env = true;
-      const parent = inst.parent ? editor.doc.inst[inst.parent] : undefined;
+      const parent = inst.parent ? this.src.doc.inst[inst.parent] : undefined;
       if (parent?.cls === 'Lighting') env = true;
       // Containers moving in/out of Workspace affect all descendants; parts carry their lights/decals.
       if (!isPartLike(inst) || inst.children.length) {
@@ -363,7 +395,7 @@ export class StudioScene {
         while (stack.length) {
           const c = stack.pop()!;
           todo.add(c);
-          const ci = editor.doc.inst[c];
+          const ci = this.src.doc.inst[c];
           if (ci) stack.push(...ci.children);
         }
       }
@@ -393,13 +425,13 @@ export class StudioScene {
   }
 
   private syncOne(id: string) {
-    const inst = editor.doc.inst[id];
+    const inst = this.src.doc.inst[id];
     if (!inst) return this.removeVisual(id);
     if (isPartLike(inst)) {
       if (!this.inWorkspace(inst)) return this.removeVisual(id);
       return this.syncPart(inst);
     }
-    const parent = inst.parent ? editor.doc.inst[inst.parent] : undefined;
+    const parent = inst.parent ? this.src.doc.inst[inst.parent] : undefined;
     const host = parent && isPartLike(parent) && this.visuals.get(parent.id)?.kind === 'part' && this.inWorkspace(parent) ? parent : undefined;
     if (!host) return this.removeVisual(id);
     if (inst.cls === 'PointLight' || inst.cls === 'SpotLight' || inst.cls === 'SurfaceLight') return this.syncLight(inst, host);
@@ -444,8 +476,6 @@ export class StudioScene {
     const size = (p.Size as number[]) ?? [4, 1, 2];
     const pos = (p.Position as number[]) ?? [0, 0, 0];
     const ori = (p.Orientation as number[]) ?? [0, 0, 0];
-    mesh.position.set(pos[0], pos[1], pos[2]);
-    mesh.rotation.set(ori[0] * D2R, ori[1] * D2R, ori[2] * D2R, 'YXZ');
     if (geo === GEO.ball) {
       const d = Math.min(size[0], size[1], size[2]);
       mesh.scale.set(d, d, d);
@@ -453,8 +483,14 @@ export class StudioScene {
       const d = Math.min(size[1], size[2]);
       mesh.scale.set(size[0], d, d);
     } else mesh.scale.set(size[0], size[1], size[2]);
-    mesh.updateMatrix();
-    mesh.updateMatrixWorld();
+    const at = this.src.pose?.(inst.id);
+    if (at) pose(mesh, at);
+    else {
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      mesh.rotation.set(ori[0] * D2R, ori[1] * D2R, ori[2] * D2R, 'YXZ');
+      mesh.updateMatrix();
+      mesh.updateMatrixWorld();
+    }
     mesh.castShadow = p.CastShadow !== false && transparency < 0.5 && material !== 'Neon' && material !== 'ForceField';
     mesh.receiveShadow = material !== 'Neon';
     mesh.visible = transparency < 0.999;
@@ -463,7 +499,7 @@ export class StudioScene {
     // SpawnLocation marker
     if (inst.cls === 'SpawnLocation') this.syncSpawnIcon(inst, mesh);
     for (const c of inst.children) {
-      const ci = editor.doc.inst[c];
+      const ci = this.src.doc.inst[c];
       if (ci && (ci.cls.endsWith('Light') || ci.cls === 'Texture' || ci.cls === 'Decal')) this.syncOne(c);
     }
   }
@@ -481,7 +517,9 @@ export class StudioScene {
     const size = inst.p.Size as number[];
     const s = Math.min(size[0], size[2]) * 0.8;
     const m = v.obj as THREE.Mesh;
-    m.matrix.copy(mesh.matrix).multiply(new THREE.Matrix4().compose(new THREE.Vector3(0, 0.5 + 0.002, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), new THREE.Vector3(s / size[0], s / size[2], 1)));
+    const local = new THREE.Matrix4().compose(new THREE.Vector3(0, 0.5 + 0.002, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), new THREE.Vector3(s / size[0], s / size[2], 1));
+    m.userData.local = local;
+    m.matrix.copy(mesh.matrix).multiply(local);
     m.matrixWorld.copy(m.matrix);
     m.visible = mesh.visible;
   }
@@ -509,22 +547,12 @@ export class StudioScene {
     light.distance = range * 1.6;
     light.decay = 1.2;
     light.intensity = Number(inst.p.Brightness ?? 1) * Math.max(4, range) * 1.4;
-    const pos = host.p.Position as number[];
-    const m = orientationToMatrix((host.p.Orientation as number[]) ?? [0, 0, 0]);
-    light.position.set(pos[0], pos[1], pos[2]);
     if (light instanceof THREE.SpotLight) {
-      const face = FACES[String(inst.p.Face ?? 'Front')] ?? FACES.Front;
-      const size = host.p.Size as number[];
-      const n = face.n;
-      const local = [n[0] * size[0] * 0.5, n[1] * size[1] * 0.5, n[2] * size[2] * 0.5];
-      const off = [0, 1, 2].map((r) => m[r * 3] * local[0] + m[r * 3 + 1] * local[1] + m[r * 3 + 2] * local[2]);
-      const dirW = [0, 1, 2].map((r) => m[r * 3] * n[0] + m[r * 3 + 1] * n[1] + m[r * 3 + 2] * n[2]);
-      light.position.set(pos[0] + off[0], pos[1] + off[1], pos[2] + off[2]);
-      light.target.position.set(light.position.x + dirW[0], light.position.y + dirW[1], light.position.z + dirW[2]);
-      light.target.updateMatrixWorld();
+      light.userData.normal = new THREE.Vector3(...((FACES[String(inst.p.Face ?? 'Front')] ?? FACES.Front).n as [number, number, number]));
       light.angle = Math.min(Math.PI / 2 - 0.01, (Number(inst.p.Angle ?? 90) * D2R) / 2);
       light.penumbra = 0.4;
     }
+    placeLight(light, this.visuals.get(host.id)!.obj as THREE.Mesh);
     light.castShadow = false;
   }
 
@@ -560,6 +588,7 @@ export class StudioScene {
       new THREE.Vector3(1, 1, 1),
     );
     const hostMesh = this.visuals.get(host.id)!.obj as THREE.Mesh;
+    mesh.userData.local = local;
     mesh.matrix.copy(hostMesh.matrix).multiply(local);
     mesh.matrixWorld.copy(mesh.matrix);
     mesh.visible = hostMesh.visible || inst.cls === 'Texture';
@@ -568,7 +597,7 @@ export class StudioScene {
   private sunDir = new THREE.Vector3(0.4, 0.8, 0.3).normalize();
 
   private updateEnvironment() {
-    const lighting = getService(editor.doc, 'Lighting');
+    const lighting = getService(this.src.doc, 'Lighting');
     const lp = lighting?.p ?? {};
     const t = this.clockOverride ?? Number(lp.ClockTime ?? 14.5);
     const ang = ((t - 6) / 12) * Math.PI;
@@ -593,7 +622,7 @@ export class StudioScene {
     const setTop = new THREE.Color(0x3a5ea8), setHor = new THREE.Color(0xffa860);
     const top = nightTop.clone().lerp(dayTop, day).lerp(setTop, sunset * 0.5);
     const hor = nightHor.clone().lerp(dayHor, day).lerp(setHor, sunset * 0.7);
-    const atmo = lighting?.children.map((c) => editor.doc.inst[c]).find((c) => c?.cls === 'Atmosphere');
+    const atmo = lighting?.children.map((c) => this.src.doc.inst[c]).find((c) => c?.cls === 'Atmosphere');
     let fogColor = hor.clone();
     let fogNear = Number(lp.FogStart ?? 0), fogFar = Number(lp.FogEnd ?? 100000);
     if (atmo) {
@@ -615,7 +644,7 @@ export class StudioScene {
     sky.uniforms.top.value.copy(top);
     sky.uniforms.horizon.value.copy(hor);
     sky.uniforms.bottom.value.copy(hor.clone().multiplyScalar(0.75));
-    const skyInst = lighting?.children.map((c) => editor.doc.inst[c]).find((c) => c?.cls === 'Sky');
+    const skyInst = lighting?.children.map((c) => this.src.doc.inst[c]).find((c) => c?.cls === 'Sky');
     const bodies = skyInst ? skyInst.p.CelestialBodiesShown !== false : true;
     sky.uniforms.sunDir.value.copy(this.sunDir);
     sky.uniforms.sunCol.value.setRGB(1, 0.95 - sunset * 0.3, 0.85 - sunset * 0.5);
@@ -643,7 +672,7 @@ export class StudioScene {
     const mats = new Map<THREE.Material, THREE.MeshStandardMaterial>();
     for (const [id, v] of this.visuals) {
       if (v.kind !== 'part') continue;
-      const inst = editor.doc.inst[id];
+      const inst = this.src.doc.inst[id];
       if (!inst || !this.inWorkspace(inst) || Number(inst.p.Transparency ?? 0) >= 1) continue;
       const src = v.obj as THREE.Mesh;
       const m = src.material as THREE.MeshStandardMaterial;
@@ -702,10 +731,10 @@ export class StudioScene {
   selectableFor(id: string, alt: boolean): string {
     if (alt) return id;
     let best = id;
-    let cur: Inst | undefined = editor.doc.inst[editor.doc.inst[id]?.parent ?? ''];
+    let cur: Inst | undefined = this.src.doc.inst[this.src.doc.inst[id]?.parent ?? ''];
     while (cur && cur.cls !== 'Workspace') {
       if (cur.cls === 'Model' || cur.cls === 'Tool') best = cur.id;
-      cur = cur.parent ? editor.doc.inst[cur.parent] : undefined;
+      cur = cur.parent ? this.src.doc.inst[cur.parent] : undefined;
     }
     return best;
   }
@@ -730,7 +759,7 @@ export class StudioScene {
     this.hoverId = id;
     this.hoverBox.visible = false;
     if (id && !useEditorUI.getState().selection.includes(id)) {
-      const b = boundsOf(partsUnder(editor.doc, [id]));
+      const b = boundsOf(partsUnder(this.src.doc, [id]));
       if (b) {
         this.placeBox(this.hoverBox, id, b);
         this.hoverBox.visible = true;
@@ -740,7 +769,7 @@ export class StudioScene {
   }
 
   private placeBox(box: THREE.Object3D, id: string, b: { center: number[]; size: number[] }) {
-    const inst = editor.doc.inst[id];
+    const inst = this.src.doc.inst[id];
     if (inst && isPartLike(inst)) {
       const mesh = this.visuals.get(id)?.obj;
       if (mesh) {
@@ -770,9 +799,9 @@ export class StudioScene {
     }
     const sel = useEditorUI.getState().selection;
     for (const id of sel.slice(0, 400)) {
-      const inst = editor.doc.inst[id];
+      const inst = this.src.doc.inst[id];
       if (!inst) continue;
-      const parts = partsUnder(editor.doc, [id]);
+      const parts = partsUnder(this.src.doc, [id]);
       const b = boundsOf(parts);
       if (!b) continue;
       const box = new THREE.LineSegments(BOX_EDGES, this.selMat);
@@ -794,7 +823,7 @@ export class StudioScene {
   }
 
   private selectedParts() {
-    return partsUnder(editor.doc, useEditorUI.getState().selection).filter((p) => !p.p.Locked);
+    return partsUnder(this.src.doc, useEditorUI.getState().selection).filter((p) => !p.p.Locked);
   }
 
   setTool(tool: Tool) {
@@ -900,7 +929,7 @@ export class StudioScene {
   private updateHandles() {
     if (!this.handles.children.length) return;
     const id = this.handles.children[0].userData.partId as string;
-    const inst = editor.doc.inst[id];
+    const inst = this.src.doc.inst[id];
     const mesh = this.visuals.get(id)?.obj;
     if (!inst || !mesh) return;
     const s = inst.p.Size as number[];
@@ -928,7 +957,7 @@ export class StudioScene {
     const hit = this.raycaster.intersectObjects(this.handles.children, false)[0];
     if (!hit) return false;
     const { axis, sign, partId } = hit.object.userData as { axis: number; sign: number; partId: string };
-    const inst = editor.doc.inst[partId];
+    const inst = this.src.doc.inst[partId];
     const mesh = this.visuals.get(partId)?.obj;
     if (!inst || !mesh) return false;
     const dirW = new THREE.Vector3().setComponent(axis, sign).applyQuaternion(mesh.quaternion).normalize();
@@ -958,7 +987,7 @@ export class StudioScene {
     const snap = useEditorUI.getState().moveSnap;
     let delta = this.axisParam(e.clientX, e.clientY) - d.startT;
     if (snap > 0) delta = Math.round(delta / snap) * snap;
-    const inst = editor.doc.inst[d.id];
+    const inst = this.src.doc.inst[d.id];
     const isBall = inst?.cls === 'Part' && inst.p.Shape === 'Ball';
     const min = snap > 0 ? Math.min(snap, 0.2) : 0.05;
     const newLen = Math.max(min, d.startSize[d.axis] + delta);
@@ -1039,8 +1068,8 @@ export class StudioScene {
   // ---- camera helpers ---------------------------------------------------------------------
   /** Put the editor camera where the place's Workspace.Camera is. */
   resetCamera() {
-    const ws = getService(editor.doc, 'Workspace');
-    const cam = ws?.children.map((c) => editor.doc.inst[c]).find((c) => c?.cls === 'Camera');
+    const ws = getService(this.src.doc, 'Workspace');
+    const cam = ws?.children.map((c) => this.src.doc.inst[c]).find((c) => c?.cls === 'Camera');
     const pos = Array.isArray(cam?.p.Position) ? (cam!.p.Position as [number, number, number]) : ([0, 22, 38] as [number, number, number]);
     const o = Array.isArray(cam?.p.Orientation) ? (cam!.p.Orientation as number[]) : [-25, 0, 0];
     this.cam.setPose(new THREE.Vector3(...pos), o[1] * D2R, o[0] * D2R);
@@ -1048,7 +1077,7 @@ export class StudioScene {
   }
 
   focusOn(ids: string[]) {
-    const b = boundsOf(partsUnder(editor.doc, ids));
+    const b = boundsOf(partsUnder(this.src.doc, ids));
     if (!b) return;
     const r = Math.max(2, Math.hypot(b.size[0], b.size[1], b.size[2]) / 2);
     this.cam.focus(new THREE.Vector3(b.center[0], b.center[1], b.center[2]), r);
@@ -1076,13 +1105,13 @@ export class StudioScene {
     if (angle || opts.focus?.length) {
       let ids = opts.focus?.length ? opts.focus : [];
       if (!ids.length) {
-        const ws = getService(editor.doc, 'Workspace');
+        const ws = getService(this.src.doc, 'Workspace');
         ids = (ws?.children ?? []).filter((c) => {
-          const i = editor.doc.inst[c];
+          const i = this.src.doc.inst[c];
           return i && i.name !== 'Baseplate' && i.cls !== 'Camera';
         });
       }
-      const b = boundsOf(partsUnder(editor.doc, ids));
+      const b = boundsOf(partsUnder(this.src.doc, ids));
       if (b) {
         const yawPitch: Record<string, [number, number]> = {
           front: [0, -0.2], back: [Math.PI, -0.2], left: [-Math.PI / 2, -0.2], right: [Math.PI / 2, -0.2], top: [0, -1.5], iso: [Math.PI / 4, -0.6],
@@ -1108,7 +1137,7 @@ export class StudioScene {
     const ctx = out.getContext('2d')!;
     ctx.drawImage(src, 0, 0, out.width, out.height);
     if (opts.gui !== false && useEditorUI.getState().showGui) {
-      const boxes = layoutGui(editor.doc, out.width, out.height);
+      const boxes = layoutGui(this.src.doc, out.width, out.height);
       drawGui(ctx, boxes);
     }
     // restore
@@ -1162,12 +1191,12 @@ export class StudioScene {
 
   /** Frame the whole build (everything in Workspace but the baseplate) from a nice angle. */
   frameAll(yaw = Math.PI / 5, pitch = -0.32) {
-    const ws = getService(editor.doc, 'Workspace');
+    const ws = getService(this.src.doc, 'Workspace');
     const ids = (ws?.children ?? []).filter((c) => {
-      const i = editor.doc.inst[c];
+      const i = this.src.doc.inst[c];
       return i && i.name !== 'Baseplate' && i.name !== 'Terrain' && i.cls !== 'Camera';
     });
-    const b = boundsOf(partsUnder(editor.doc, ids));
+    const b = boundsOf(partsUnder(this.src.doc, ids));
     this.cam.yaw = yaw;
     this.cam.pitch = pitch;
     this.cam.apply();
@@ -1228,7 +1257,7 @@ export class StudioScene {
     const out: { mesh: THREE.Mesh; inst: Inst }[] = [];
     for (const [id, v] of this.visuals) {
       if (v.kind !== 'part') continue;
-      const inst = editor.doc.inst[id];
+      const inst = this.src.doc.inst[id];
       if (inst && inst.p.CanCollide !== false) out.push({ mesh: v.obj as THREE.Mesh, inst });
     }
     return out;
@@ -1238,6 +1267,31 @@ export class StudioScene {
   meshOf(id: string): THREE.Mesh | undefined {
     const v = this.visuals.get(id);
     return v?.kind === 'part' ? (v.obj as THREE.Mesh) : undefined;
+  }
+
+  /** Move a part's mesh without going through the place (a running game moves things every frame). */
+  move(id: string, m: Pose) {
+    const v = this.visuals.get(id);
+    if (v?.kind !== 'part') return;
+    const mesh = v.obj as THREE.Mesh;
+    pose(mesh, m);
+    const inst = this.src.doc.inst[id];
+    if (inst && (inst.children.length || inst.cls === 'SpawnLocation')) this.carry(inst, mesh);
+    this.dirty = true;
+  }
+
+  /** Lights, decals and icons on a part go where it goes. */
+  private carry(inst: Inst, mesh: THREE.Mesh) {
+    const on = (id: string) => {
+      const v = this.visuals.get(id);
+      if (v?.kind === 'light') placeLight(v.obj as THREE.PointLight | THREE.SpotLight, mesh);
+      else if (v?.kind === 'overlay') {
+        v.obj.matrix.copy(mesh.matrix).multiply(v.obj.userData.local as THREE.Matrix4);
+        v.obj.matrixWorld.copy(v.obj.matrix);
+      }
+    };
+    for (const c of inst.children) on(c);
+    if (inst.cls === 'SpawnLocation') on(inst.id + ':spawn');
   }
 
   /** Redraw these instances from the place (undoes any animation on their meshes). */

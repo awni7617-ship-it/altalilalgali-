@@ -665,6 +665,7 @@ const CLASS_LIST: ClassDef[] = [
     name: 'ScrollingFrame', base: 'GuiObject', icon: 'scroll', group: 'GUI', desc: 'A scrollable container.',
     props: [
       p('CanvasSize', 'UDim2', [0, 0, 2, 0], 'Scrolling'),
+      p('AutomaticCanvasSize', 'enum', 'None', 'Scrolling', { enum: 'AutomaticSize' }),
       p('ScrollBarThickness', 'int', 12, 'Scrolling', { min: 0 }),
       p('ScrollingDirection', 'enum', 'XY', 'Scrolling', { enum: 'ScrollingDirection' }),
       p('ScrollingEnabled', 'bool', true, 'Scrolling'),

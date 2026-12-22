@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { colorAt, numberAt } from '@shared/sequences';
 import type { Inst } from '@shared/types';
 import { editor } from '../studio/editor';
-import type { StudioScene } from '../studio/engine/scene';
+import type { SceneSource, StudioScene } from '../studio/engine/scene';
 
 const DIRS: Record<string, [number, number, number]> = {
   Top: [0, 1, 0],
@@ -170,14 +170,44 @@ export class Effects {
   private timer?: ReturnType<typeof setTimeout>;
   private maxRate: number;
 
-  constructor(private view: StudioScene, phone: boolean) {
+  /** With a running game as the source, it says itself when its emitters change (stale). */
+  constructor(private view: StudioScene, phone: boolean, private src: SceneSource = editor) {
     this.glow = new Pool(view.scene, phone ? 900 : 2400, true);
     this.soft = new Pool(view.scene, phone ? 500 : 1200, false);
     this.maxRate = phone ? 24 : 60;
-    this.off = editor.on(() => {
-      clearTimeout(this.timer);
-      this.timer = setTimeout(() => (this.dirty = true), 250);
-    });
+    this.off =
+      src === editor
+        ? editor.on(() => {
+            clearTimeout(this.timer);
+            this.timer = setTimeout(() => (this.dirty = true), 250);
+          })
+        : () => undefined;
+  }
+
+  /** Emitters came, went or changed. */
+  stale() {
+    this.dirty = true;
+  }
+
+  /** ParticleEmitter:Emit(n): a burst, whether it's switched on or not. */
+  burst(id: string, n: number) {
+    const inst = this.src.doc.inst[id];
+    const e = inst && this.emitterFor(inst);
+    if (!e) return;
+    for (let i = 0; i < Math.min(n, 200); i++) this.spawn(e);
+  }
+
+  /** Particles at a spot, not from anything in the place (explosions). */
+  boom(at: THREE.Vector3, size: number) {
+    const base = { id: '', host: '', at: null, rate: 0, spread: Math.PI, dir: new THREE.Vector3(0, 1, 0), carry: 0, volume: false };
+    const fire: Emitter = { ...base, life: [0.3, 0.7], speed: [size * 1.2, size * 3], accel: new THREE.Vector3(), drag: 3, color: [1, 0.85, 0.35, 1, 0.3, 0.05], size: [0, size * 0.5, 1, size * 0.1], alpha: [0, 0.1, 1, 1], additive: true };
+    const smoke: Emitter = { ...base, life: [0.7, 1.6], speed: [size * 0.4, size * 1.4], accel: new THREE.Vector3(0, 4, 0), drag: 2, color: [0.25, 0.25, 0.27], size: [0, size * 0.5, 1, size * 1.1], alpha: [0, 0.4, 1, 1], additive: false };
+    const v = new THREE.Vector3();
+    for (const [e, n, pool] of [[fire, 40, this.glow], [smoke, 18, this.soft]] as const)
+      for (let i = 0; i < n; i++) {
+        v.randomDirection().multiplyScalar(rnd(e.speed[0], e.speed[1]));
+        pool.spawn(e, at, v);
+      }
   }
 
   dispose() {
@@ -189,7 +219,7 @@ export class Effects {
 
   private rebuild() {
     this.dirty = false;
-    const doc = editor.doc;
+    const doc = this.src.doc;
     const old = new Set(this.emitters);
     const out: Emitter[] = [];
     for (const inst of Object.values(doc.inst)) {
@@ -205,7 +235,7 @@ export class Effects {
   }
 
   private emitterFor(inst: Inst): Emitter | null {
-    const doc = editor.doc;
+    const doc = this.src.doc;
     let parent = inst.parent ? doc.inst[inst.parent] : undefined;
     let at: THREE.Vector3 | null = null;
     if (parent?.cls === 'Attachment') {
@@ -295,18 +325,38 @@ export class Effects {
     return null;
   }
 
+  private spawn(e: Emitter) {
+    const m = this.view.meshOf(e.host)?.matrix;
+    if (!m) return;
+    const p = new THREE.Vector3();
+    const v = new THREE.Vector3();
+    if (e.at) p.copy(e.at).add(new THREE.Vector3(rnd(-0.03, 0.03), rnd(-0.03, 0.03), rnd(-0.03, 0.03)));
+    else if (e.volume) p.set(rnd(-0.5, 0.5), rnd(-0.5, 0.5), rnd(-0.5, 0.5));
+    else p.set(rnd(-0.3, 0.3), 0.5, rnd(-0.3, 0.3));
+    p.applyMatrix4(m);
+    v.copy(e.dir);
+    if (e.spread > 0) {
+      const a = Math.random() * Math.PI * 2;
+      const s = Math.random() * e.spread;
+      const perp1 = Math.abs(v.y) < 0.9 ? new THREE.Vector3(0, 1, 0).cross(v).normalize() : new THREE.Vector3(1, 0, 0).cross(v).normalize();
+      const perp2 = v.clone().cross(perp1);
+      v.multiplyScalar(Math.cos(s)).addScaledVector(perp1, Math.sin(s) * Math.cos(a)).addScaledVector(perp2, Math.sin(s) * Math.sin(a));
+    }
+    v.applyMatrix4(new THREE.Matrix4().extractRotation(m)).normalize().multiplyScalar(rnd(e.speed[0], e.speed[1]));
+    (e.additive ? this.glow : this.soft).spawn(e, p, v);
+  }
+
   update(dt: number, camera: THREE.PerspectiveCamera, heightPx: number) {
     if (this.dirty) this.rebuild();
     const scale = heightPx / (2 * Math.tan((camera.fov * Math.PI) / 360));
     this.glow.setScale(scale);
     this.soft.setScale(scale);
     const p = new THREE.Vector3();
-    const v = new THREE.Vector3();
-    const rot = new THREE.Matrix4();
     const camPos = camera.position;
     for (const e of this.emitters) {
       const mesh = this.view.meshOf(e.host);
-      if (!mesh || !mesh.visible) continue;
+      // A part the crew hasn't put down yet doesn't glow; see-through parts do.
+      if (!mesh || (!mesh.visible && this.src === editor && Number(this.src.doc.inst[e.host]?.p.Transparency ?? 0) < 0.999)) continue;
       const m = mesh.matrix;
       // Far away emitters slow down (and stop past 400 studs).
       const d = camPos.distanceTo(p.setFromMatrixPosition(m));
@@ -314,24 +364,9 @@ export class Effects {
       const falloff = d > 150 ? 0.35 : 1;
       e.carry += e.rate * dt * falloff;
       if (e.carry < 1) continue;
-      rot.extractRotation(m);
-      const pool = e.additive ? this.glow : this.soft;
       while (e.carry >= 1) {
         e.carry -= 1;
-        if (e.at) p.copy(e.at).add(new THREE.Vector3(rnd(-0.03, 0.03), rnd(-0.03, 0.03), rnd(-0.03, 0.03)));
-        else if (e.volume) p.set(rnd(-0.5, 0.5), rnd(-0.5, 0.5), rnd(-0.5, 0.5));
-        else p.set(rnd(-0.3, 0.3), 0.5, rnd(-0.3, 0.3));
-        p.applyMatrix4(m);
-        v.copy(e.dir);
-        if (e.spread > 0) {
-          const a = Math.random() * Math.PI * 2;
-          const s = Math.random() * e.spread;
-          const perp1 = Math.abs(v.y) < 0.9 ? new THREE.Vector3(0, 1, 0).cross(v).normalize() : new THREE.Vector3(1, 0, 0).cross(v).normalize();
-          const perp2 = v.clone().cross(perp1);
-          v.multiplyScalar(Math.cos(s)).addScaledVector(perp1, Math.sin(s) * Math.cos(a)).addScaledVector(perp2, Math.sin(s) * Math.sin(a));
-        }
-        v.applyMatrix4(rot).normalize().multiplyScalar(rnd(e.speed[0], e.speed[1]));
-        pool.spawn(e, p, v);
+        this.spawn(e);
       }
     }
     this.glow.update(dt);

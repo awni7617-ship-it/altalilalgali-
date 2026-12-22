@@ -257,7 +257,7 @@ function useShortcuts(openPalette: () => void, enabled: boolean) {
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (ui.playing) {
-        if (k === 'escape' || e.key === 'F5') {
+        if (e.key === 'F5') {
           e.preventDefault();
           ui.set({ playing: false });
         }
@@ -393,7 +393,7 @@ export function Studio({ projectId, auth, view = 'build', navigate }: { projectI
           <CenterTabs />
           <div className="center-body">
             <div className="scene-wrap" style={{ visibility: active === 'scene' ? 'visible' : 'hidden' }}>
-              <Viewport />
+              <Viewport projectId={projectId} name={auth.user?.displayName || auth.user?.username || 'Player'} />
             </div>
             {active !== 'scene' && (
               <div className="script-wrap">

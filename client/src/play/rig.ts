@@ -208,6 +208,8 @@ export class Character {
   private accent: string;
   private avatarParts: THREE.Object3D[] = [];
   private pending: { name: ClipName; opts: PlayOptions } | null = null;
+  /** What a game's scripts did to single parts: another color, or see-through. */
+  private painted: Partial<Record<BodyPart, { color?: string; alpha: number }>> = {};
 
   constructor(opts: CharacterOptions = {}) {
     this.look = opts.look ?? DEFAULT_LOOK;
@@ -251,6 +253,13 @@ export class Character {
     this.apply();
   }
 
+  paint(part: BodyPart, color: string | undefined, alpha: number) {
+    const old = this.painted[part];
+    if (old ? old.color === color && old.alpha === alpha : !color && alpha === 1) return;
+    this.painted[part] = { color, alpha };
+    this.apply();
+  }
+
   setWear(wear: string[], accent?: string) {
     this.wear = wear;
     if (accent) this.accent = accent;
@@ -262,6 +271,19 @@ export class Character {
     const look = this.look;
     const colors = partColors(look);
     const usingAvatar = this.avatarParts.length > 0;
+    const alpha = (p: BodyPart) => this.painted[p]?.alpha ?? 1;
+    const fade = (m: THREE.Mesh, a: number) => {
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+        mat.transparent = a < 1;
+        mat.opacity = a;
+      }
+    };
+    for (const o of this.avatarParts) {
+      const a = alpha(o.userData.part as BodyPart);
+      o.visible = a > 0.01;
+      if (a < 1 || o.userData.faded) o.traverse((m) => (m as THREE.Mesh).isMesh && fade(m as THREE.Mesh, a));
+      o.userData.faded = a < 1;
+    }
     const shown = new Set<string>(this.wear);
     if (!usingAvatar) {
       if (look.hair) shown.add(look.hair);
@@ -273,12 +295,14 @@ export class Character {
       if (!m.isMesh) return;
       const mat = m.material as THREE.MeshStandardMaterial;
       if (o.name.startsWith('Body_')) {
-        o.visible = !usingAvatar;
-        mat.color.set(colors[o.name.slice(5) as BodyPart] ?? look.skin);
+        const part = o.name.slice(5) as BodyPart;
+        o.visible = !usingAvatar && alpha(part) > 0.01;
+        fade(m, alpha(part));
+        mat.color.set(this.painted[part]?.color ?? colors[part] ?? look.skin);
         mat.roughness = 0.55;
         mat.metalness = 0;
       } else if (o.name === 'Face') {
-        o.visible = !usingAvatar;
+        o.visible = !usingAvatar && alpha('Head') > 0.5;
         mat.map = faceTexture(look.face ?? 'smile');
         mat.color.set('#ffffff');
         mat.transparent = true;
@@ -289,7 +313,7 @@ export class Character {
         mat.needsUpdate = true;
       } else if (o.name.startsWith('Acc_')) {
         const name = o.name.slice(4).replace(/_\d+$/, '');
-        o.visible = shown.has(name);
+        o.visible = shown.has(name) && alpha('Head') > 0.01;
       }
       // Accessory materials (a mesh can have several, split into child meshes by the loader).
       const mname = mat.name;
@@ -306,7 +330,7 @@ export class Character {
     this.model.traverse((o) => {
       if (o.name.startsWith('Acc_') && !(o as THREE.Mesh).isMesh) {
         const vis = shown.has(o.name.slice(4).replace(/_\d+$/, ''));
-        o.visible = vis;
+        o.visible = vis && alpha('Head') > 0.01;
       }
     });
   }

@@ -321,7 +321,7 @@ export function Ribbon({ onPublish }: { onPublish: () => void }) {
 
   const play = (
     <Group label="Test">
-      <Btn glyph={playing ? 'stop' : 'play'} label={playing ? 'Stop' : 'Play'} active={playing} onClick={() => ui().set({ playing: !playing })} title="Walk around your map (F5)" />
+      <Btn glyph={playing ? 'stop' : 'play'} label={playing ? 'Stop' : 'Play'} active={playing} onClick={() => ui().set({ playing: !playing })} title="Play your game: scripts, coins, shops and all (F5)" />
     </Group>
   );
 

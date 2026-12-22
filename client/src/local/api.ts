@@ -154,6 +154,7 @@ export const localApi: ServerApi = {
   kvList: (prefix: string) => kv.list(prefix),
   connector: unsupported('The MCP connector'),
   rotateConnector: unsupported('The MCP connector'),
+  robloxPictures: async (): Promise<Record<string, string>> => ({}),
   // claude.ai pages can't reach roblox.com, so the artifact links your account by name and matches
   // your look from a picture instead.
   robloxAvatar: unsupported('Loading your avatar straight from Roblox'),
