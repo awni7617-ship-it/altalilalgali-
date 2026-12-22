@@ -77,7 +77,8 @@ export function buildTemplate(id: string): Doc {
       if (k % 5 === 4) {
         const cp = tx.create('SpawnLocation', stages.id, {
           name: `Stage${Math.floor(k / 5) + 1}`,
-          props: { Size: [8, 1, 8], Position: [x, y + 1, z], Color: rgb(255, 255, 255), Material: 'Neon', Transparency: 0.2, Anchored: true, Duration: 0 },
+          // Not a place to start from: the Checkpoints script moves you there.
+          props: { Size: [8, 1, 8], Position: [x, y + 1, z], Color: rgb(255, 255, 255), Material: 'Neon', Transparency: 0.2, Anchored: true, Duration: 0, Enabled: false },
         });
         z -= 10;
         void cp;
