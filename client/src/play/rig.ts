@@ -10,10 +10,10 @@ import glb from './models/characters.glb?b64';
 
 export { BODY_PARTS, type BodyPart } from '@shared/avatar';
 
-export const CLIPS = ['Idle', 'Walk', 'Run', 'Jump', 'Fall', 'Fly', 'Build', 'Cast', 'Type', 'Paint', 'Wave', 'Cheer', 'Dance', 'Think', 'Point', 'Sit'] as const;
+export const CLIPS = ['Idle', 'Walk', 'Run', 'Jump', 'Fall', 'Fly', 'Build', 'Hammer', 'Drill', 'Weld', 'Roll', 'Carry', 'Place', 'Cast', 'Type', 'Paint', 'Wave', 'Cheer', 'Dance', 'Think', 'Point', 'Sit'] as const;
 export type ClipName = (typeof CLIPS)[number];
 
-export const TOOLS = ['Hammer', 'Wand', 'Brush', 'Tablet', 'Clipboard'] as const;
+export const TOOLS = ['Hammer', 'Drill', 'Torch', 'Roller', 'Crate', 'Mask', 'Wand', 'Brush', 'Tablet', 'Clipboard'] as const;
 export { DEFAULT_LOOK, FACES, HAIRS, HATS, type BodyColors, type Face, type Hair, type Hat, type Look } from '@shared/avatar';
 
 // ---- loading --------------------------------------------------------------------------------------
@@ -377,6 +377,11 @@ export class Character {
 
   get clip() {
     return this.currentName;
+  }
+
+  /** How far into the current clip it is (seconds). */
+  get clipTime() {
+    return this.current?.time ?? 0;
   }
 
   setSpeed(s: number) {

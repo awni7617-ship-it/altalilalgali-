@@ -16,6 +16,8 @@ export interface PlayChat {
   projectId: string | null;
   messages: ChatMessage[];
   running: boolean;
+  /** What the running build was asked for (the bots' blueprint, before Claude's answer starts). */
+  asked: string;
   liveId: string | null;
   undoable: Set<string>;
   ideas: string[];
@@ -34,6 +36,7 @@ export const usePlayChat = create<PlayChat>(() => ({
   projectId: null,
   messages: [],
   running: false,
+  asked: '',
   liveId: null,
   undoable: new Set(),
   ideas: [],
@@ -83,6 +86,7 @@ function applyChat(c: ChatView, away = false) {
   set({
     messages: c.messages,
     running: c.running,
+    asked: [...c.messages].reverse().find((m) => m.role === 'user')?.text ?? '',
     undoable: new Set(c.undoable),
     queue: c.queue ?? [],
     liveId: c.running && last?.role === 'assistant' ? last.id : null,
@@ -146,6 +150,7 @@ export function openChat(projectId: string) {
         set((s) => ({
           liveId: ev.assistant.id,
           running: true,
+          asked: ev.user.text ?? '',
           error: '',
           ideas: [],
           limited: false,
@@ -275,7 +280,7 @@ export async function send(prompt: string, opts: { capture?: () => string | unde
       /* ignore */
     }
   }
-  set({ running: true, error: '', ideas: [] });
+  set({ running: true, asked: text, error: '', ideas: [] });
   markSending();
   try {
     await api.askAI(projectId, {

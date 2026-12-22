@@ -9,7 +9,7 @@ import { runTool, TOOL_SPECS, type ToolHost } from '../shared/aitools';
 import { normalizeSkillPrefs, READ_SKILL_SPEC, readSkill, skillCatalog } from '../shared/skills';
 import { applyPatch, isAncestor, newId, resolveRef, type Tx } from '../shared/doc';
 import { CLOUD, LIMITS, SITE } from './config';
-import { isOpenInBrowser, requestScreenshot, roomSelection, serverPatch } from './realtime';
+import { broadcast, isOpenInBrowser, requestScreenshot, roomSelection, serverPatch } from './realtime';
 import type { Project, Store } from './storage';
 
 export interface ToolContext {
@@ -177,6 +177,17 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     return p;
   };
 
+  // Someone building from their Claude app (or another client): tell the game's open pages Claude is
+  // at work, so the team in Play mode builds along. Builds started in Zest have their own events.
+  const working = (tool: string) => {
+    if (ctx.runId) return;
+    try {
+      broadcast(project().meta.id, { t: 'ai', ev: { kind: 'outside', name: tool } });
+    } catch {
+      /* no game yet */
+    }
+  };
+
   const host = (p: Project): ToolHost => ({
     doc: p.doc,
     name: p.meta.name,
@@ -203,6 +214,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
   for (const [name, inputSchema] of Object.entries(SCHEMAS)) {
     const description = name === 'get_selection' ? EXTRA_DESC.get_selection : desc(name) + (EXTRA_DESC[name] ?? '');
     server.registerTool(name, { title: TITLES[name], description, inputSchema }, (args: unknown) => {
+      working(name);
       try {
         return text(runTool(host(project()), name, args));
       } catch (e) {
@@ -223,6 +235,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
       },
     },
     async (args) => {
+      working('view_game');
       try {
         const p = project();
         if (!isOpenInBrowser(p.meta.id)) return fail('The game is not on the user’s screen, so there is no picture. If you are in the middle of a build, check your work with get_game_tree and carry on; otherwise ask the user to open it in Zest Studio.');
@@ -242,6 +255,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
     READ_SKILL_SPEC.name,
     { title: 'Read a skill guide', description: READ_SKILL_SPEC.description, inputSchema: { id: z.string().describe('Skill id, e.g. "particle-vfx"') } },
     (args) => {
+      working('read_skill');
       try {
         return text(readSkill(skillPrefs(), args));
       } catch (e) {
@@ -266,6 +280,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
       const p = store.getProject(args.project_id) ?? store.getProject(store.listProjects().find((m) => m.name.toLowerCase() === args.project_id.toLowerCase())?.id ?? '');
       if (!p) return fail('No such project. Use list_projects.');
       store.updateSettings({ lastProjectId: p.meta.id });
+      working('open_project');
       return text(`Now working on "${p.meta.name}".`);
     });
   }

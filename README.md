@@ -14,6 +14,9 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
   - **Five robot helpers fly around the world** and build in front of you: Zip (lead), Bolt (builder), Nova
     (VFX artist), Byte (scripter) and Pixel (UI designer). Each one flies to the new part it's working on,
     with a speech bubble saying what it's doing, and the part pops in with sparkles when it's done.
+  - **They build the whole time.** The moment you press Send, hard hats go on: a blueprint of what you asked
+    for appears in front of you ("make a house" gets a house), and the helpers carry blocks over, hammer,
+    drill, weld and paint until Claude is done. Building from the Claude app starts them too.
   - **Walk and jump** with an on-screen joystick and jump button (or WASD and Space). Drag to look around,
     pinch to zoom, and **tap anything** to point at it ("make *this* bigger").
   - **Usage left** in the top-left corner shows how much of your Claude plan is left (5-hour and weekly
@@ -360,11 +363,12 @@ npm run test:cloudflare   # the website tests again, on Cloudflare's own runtime
 - `shared/skills/`: the built-in skills (one file per category), matching (`pickSkills`), and the
   `read_skill` tool. Add a skill by adding an entry to a category file. `tests/skills.test.ts` checks them all.
 - `client/src/play/`: Play mode. `world.ts` (the 3D world and input), `player.ts` (walking and collisions),
-  `team.ts` (the five robot helpers, their jobs and speech bubbles), `effects.ts` (live particles),
+  `team.ts` (the five robot helpers, their jobs, speech bubbles and building crew), `site.ts` (the building
+  site; its plans are in `shared/blueprint.ts` and never go into the game), `effects.ts` (live particles),
   `chat.ts`, `usage.ts` and `PlayView.tsx` (the phone HUD). `shared/agents.ts` maps Claude's tool calls to the
   helper who does them, and adds the Play-mode instructions (short replies plus `IDEAS:` next steps).
 - Characters: `blender/characters.py` builds `client/src/play/models/characters.glb` (rig, body, hats,
-  hair, tools and 16 animations) with Blender's Python module: `pip install bpy`, then `npm run build:models`.
+  hair, tools and 22 animations) with Blender's Python module: `pip install bpy`, then `npm run build:models`.
   `client/src/play/rig.ts` loads it and plays the clips; `avatar.ts` dresses you and the five helpers.
 - Your avatar: `shared/avatar.ts` (the look, the Roblox link, the picture-matching prompt), `server/roblox.ts`
   (public avatar info and 3D files from Roblox, cached in `data/avatar/`, served at `/api/roblox/...`),

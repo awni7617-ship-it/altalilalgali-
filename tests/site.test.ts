@@ -83,6 +83,36 @@ test('connector links open only their owner’s games', async () => {
   assert.equal((await fetch(`${site.url}/.well-known/oauth-protected-resource`)).status, 404);
 });
 
+test('building from the Claude app shows in the open game, and only there', async () => {
+  const [game] = await ann.get('/api/projects');
+  const seen: string[] = [];
+  const ws = new WebSocket(`${site.url.replace('http', 'ws')}/ws?project=${game.id}`, { headers: { Cookie: ann.cookie } });
+  let step = () => {};
+  ws.on('message', (raw) => {
+    const m = JSON.parse(raw.toString());
+    if (m.t === 'init') step();
+    if (m.t !== 'ai') return;
+    seen.push(`${m.ev.kind}:${m.ev.name}`);
+    step();
+  });
+  const next = () => new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('nothing arrived')), 8000);
+    step = () => (clearTimeout(timer), resolve());
+  });
+  await next();
+  const use = async (who: Person, name: string) => {
+    const { url } = await who.get('/api/connector');
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } }) });
+    assert.equal(r.status, 200);
+  };
+  await use(bob, 'get_game_tree');
+  const arrived = next();
+  await use(ann, 'get_game_tree');
+  await arrived;
+  assert.deepEqual(seen, ['outside:get_game_tree']);
+  ws.close();
+});
+
 test('limits: only so many games', async () => {
   for (let i = 0; i < 4; i++) assert.equal((await bob.req('POST', '/api/projects', { name: `g${i}` })).status, 200);
   const fifth = await bob.req('POST', '/api/projects', { name: 'too many' });

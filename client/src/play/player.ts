@@ -107,6 +107,23 @@ export class Player {
     this.dirty = false;
   }
 
+  /** The top of the highest thing you could stand on at a spot, no higher than `maxY`. */
+  groundAt(x: number, z: number, maxY: number): number | undefined {
+    if (this.dirty) this.buildColliders();
+    let top: number | undefined;
+    for (const { box } of this.colliders) {
+      if (box.max.y > maxY || (top !== undefined && box.max.y <= top)) continue;
+      if (x >= box.min.x && x <= box.max.x && z >= box.min.z && z <= box.max.z) top = box.max.y;
+    }
+    return top;
+  }
+
+  /** Is anything solid in this box? */
+  blocked(area: THREE.Box3): boolean {
+    if (this.dirty) this.buildColliders();
+    return this.colliders.some((c) => c.box.intersectsBox(area));
+  }
+
   /** Move, collide, animate and place the camera. */
   step(dt: number) {
     if (this.dirty) this.buildColliders();

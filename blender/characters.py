@@ -284,9 +284,17 @@ def cap(bm):
 
 
 def hard_hat(bm):
-    add_sphere(bm, 0.8, (0, 0, 4.98), scale=(1, 1.02, 0.78), segs=20, rings=12, keep=lambda c: c.z >= -0.01)
-    add_cyl(bm, 1.0, 1.0, 0.08, (0, 0.06, 4.99), segs=24)
-    add_box(bm, (-0.09, -0.82, 4.98), (0.09, 0.84, 5.62), bevel=0.04)
+    # Wide enough to go over any of the hair styles.
+    add_sphere(bm, 0.93, (0, 0, 4.98), scale=(1, 1.02, 0.74), segs=20, rings=12, keep=lambda c: c.z >= -0.01)
+    add_cyl(bm, 1.12, 1.12, 0.08, (0, 0.08, 4.99), segs=24)
+    add_sphere(bm, 1.0, (0, 0, 4.98), scale=(0.13, 1.0, 0.75), segs=20, rings=12, keep=lambda c: c.z >= -0.01)
+
+
+def weld_mask(bm):
+    add_box(bm, (-0.6, 0.62, 4.0), (0.6, 0.74, 4.98), bevel=0.05, segs=2)
+    add_box(bm, (-0.66, 0.3, 4.1), (-0.58, 0.72, 4.98), bevel=0.03)
+    add_box(bm, (0.58, 0.3, 4.1), (0.66, 0.72, 4.98), bevel=0.03)
+    add_box(bm, (-0.4, 0.72, 4.52), (0.4, 0.78, 4.8), bevel=0.02, mat=1)
 
 
 def wizard_hat(bm):
@@ -412,6 +420,46 @@ def brush(bm):
     add_box(bm, (-0.13, 1.05, -0.07), (0.13, 1.35, 0.07), bevel=0.04, mat=3)
 
 
+def drill(bm):
+    add_box(bm, (-0.1, -0.12, -0.42), (0.1, 0.14, 0.2), bevel=0.04, mat=1)  # grip
+    add_box(bm, (-0.17, -0.24, -0.66), (0.17, 0.3, -0.42), bevel=0.05)  # battery
+    add_box(bm, (-0.2, -0.34, 0.14), (0.2, 0.62, 0.56), bevel=0.08, segs=2)
+    add_cyl(bm, 0.17, 0.12, 0.24, (0, 0.74, 0.35), segs=12, rot=rx(-90), mat=1)
+    add_cyl(bm, 0.05, 0.03, 0.6, (0, 1.12, 0.35), segs=8, rot=rx(-90), mat=2)
+
+
+def torch(bm):
+    add_cyl(bm, 0.09, 0.09, 0.62, (0, 0.12, 0), segs=10, rot=rx(-90))
+    add_cyl(bm, 0.05, 0.05, 0.62, (0, 0.66, 0), segs=8, rot=rx(-90), mat=1)
+    add_cyl(bm, 0.05, 0.08, 0.34, (0, 1.05, -0.1), segs=8, rot=rx(-125), mat=1)
+    add_sphere(bm, 0.08, (0, 1.2, -0.2), segs=8, rings=6, mat=2)
+
+
+def roller(bm):
+    add_cyl(bm, 0.07, 0.07, 0.7, (0, 0.2, 0), segs=10, rot=rx(-90), mat=1)
+    add_box(bm, (-0.03, 0.5, -0.03), (0.03, 0.86, 0.03), mat=2)
+    add_box(bm, (-0.03, 0.82, -0.03), (0.62, 0.88, 0.03), mat=2)
+    add_box(bm, (0.56, 0.82, -0.03), (0.62, 1.24, 0.03), mat=2)
+    add_box(bm, (0.44, 1.18, -0.03), (0.62, 1.24, 0.03), mat=2)
+    add_cyl(bm, 0.2, 0.2, 0.94, (0, 1.21, 0), segs=16, rot=ry(90), mat=3)
+
+
+def crate(bm):
+    # Held in front of the chest with both arms.
+    lo, hi = Vector((-0.98, 0.95, 2.15)), Vector((0.98, 2.55, 3.75))
+    add_box(bm, lo + Vector((0.08, 0.08, 0.08)), hi - Vector((0.08, 0.08, 0.08)), mat=1)
+    t = 0.24
+    for a in (0, 1):
+        for b in (0, 1):
+            x = (lo.x, lo.x + t) if a == 0 else (hi.x - t, hi.x)
+            y = (lo.y, lo.y + t) if b == 0 else (hi.y - t, hi.y)
+            z = (lo.z, lo.z + t) if b == 0 else (hi.z - t, hi.z)
+            z2 = (lo.z, lo.z + t) if a == 0 else (hi.z - t, hi.z)
+            add_box(bm, (x[0], y[0], lo.z), (x[1], y[1], hi.z), bevel=0.02)
+            add_box(bm, (x[0], lo.y, z[0]), (x[1], hi.y, z[1]), bevel=0.02)
+            add_box(bm, (lo.x, y[0], z2[0]), (hi.x, y[1], z2[1]), bevel=0.02)
+
+
 def tablet(bm):
     m = Matrix.Translation((-0.85, 0.32, 2.06)) @ rx(-30).to_4x4()
     tmp = bmesh.new()
@@ -450,6 +498,11 @@ TOOL = tool_frame(1.3)
 accessory('Hammer', 'RightHand', place(hammer, TOOL), ['Acc_Main', 'Acc_Metal', 'Acc_Wood'])
 accessory('Wand', 'RightHand', place(wand, TOOL), ['Acc_Main', 'Acc_Dark', 'Acc_Glow'])
 accessory('Brush', 'RightHand', place(brush, TOOL), ['Acc_Main', 'Acc_Wood', 'Acc_Metal', 'Acc_Paint'])
+accessory('Drill', 'RightHand', place(drill, TOOL), ['Acc_Main', 'Acc_Dark', 'Acc_Metal'])
+accessory('Torch', 'RightHand', place(torch, TOOL), ['Acc_Main', 'Acc_Metal', 'Acc_Glow'])
+accessory('Roller', 'RightHand', place(roller, TOOL), ['Acc_Main', 'Acc_Wood', 'Acc_Metal', 'Acc_Paint'])
+accessory('Crate', 'UpperTorso', crate, ['Acc_Wood', 'Acc_Main'])
+accessory('Mask', 'Head', weld_mask, ['Acc_Dark', 'Acc_Glow'])
 accessory('Tablet', 'LeftHand', tablet, ['Acc_Dark', 'Acc_Glow'])
 accessory('Clipboard', 'LeftHand', clipboard, ['Acc_Wood', 'Acc_Light', 'Acc_Metal'])
 
@@ -457,6 +510,9 @@ accessory('Clipboard', 'LeftHand', clipboard, ['Acc_Wood', 'Acc_Light', 'Acc_Met
 empty('Tip_Hammer', TOOL @ Vector((0, 1.25, 0)), 'RightHand')
 empty('Tip_Wand', TOOL @ Vector((0, 1.3, 0)), 'RightHand')
 empty('Tip_Brush', TOOL @ Vector((0, 1.38, 0)), 'RightHand')
+empty('Tip_Drill', TOOL @ Vector((0, 1.45, 0.35)), 'RightHand')
+empty('Tip_Torch', TOOL @ Vector((0, 1.24, -0.26)), 'RightHand')
+empty('Tip_Roller', TOOL @ Vector((0, 1.4, 0)), 'RightHand')
 empty('Tip_Hand', (1.5, 0.1, 1.95), 'RightHand')
 empty('Flame_L', (-0.38, -0.86, 2.4), 'UpperTorso')
 empty('Flame_R', (0.38, -0.86, 2.4), 'UpperTorso')
@@ -563,6 +619,62 @@ clip('Build', [
     (8, mix(DANGLE, hold_l, {'RightUpperArm': (1.05, 0, 0.05), 'RightLowerArm': (0.25, 0, 0), 'UpperTorso': (-0.12, 0, 0), 'Head': (-0.22, 0, 0)})),
     (16, mix(DANGLE, hold_l, {'RightUpperArm': (2.4, 0, 0.1), 'RightLowerArm': (0.7, 0, 0), 'UpperTorso': (0.04, 0, 0), 'Head': (-0.1, 0, 0)})),
 ])
+
+# On the building site: both feet on the ground, working on something in front.
+
+def squat(t, spread=0.08):
+    """Bent knees with the feet flat under the hips (t: how far the thighs swing forward)."""
+    s = math.asin(0.9 * math.sin(t) / 1.1)
+    out = {'Lift': 0.9 * math.cos(t) + 1.1 * math.cos(s) - 2.0}
+    for side, z in (('Left', -spread), ('Right', spread)):
+        out[side + 'UpperLeg'] = (t, 0, z)
+        out[side + 'LowerLeg'] = (-t - s, 0, 0)
+        out[side + 'Foot'] = (s, 0, -z)
+    return out
+
+
+brace_l = {'LeftUpperArm': (1.05, 0, 0.12), 'LeftLowerArm': (0.35, 0, 0)}
+ham_up = mix(squat(0.3), brace_l, {'RightUpperArm': (2.75, 0, 0.12), 'RightLowerArm': (0.95, 0, 0), 'UpperTorso': (0.1, -0.16, 0), 'Head': (-0.12, 0.1, 0)})
+ham_hit = mix(squat(0.68), brace_l, {'RightUpperArm': (0.95, 0, -0.05), 'RightLowerArm': (0.12, 0, 0), 'UpperTorso': (-0.32, 0.14, 0), 'Head': (-0.05, -0.08, 0),
+                                     'LeftUpperArm': (1.3, 0, 0.12)})
+ham_bounce = mix(squat(0.6), brace_l, {'RightUpperArm': (1.3, 0, -0.02), 'RightLowerArm': (0.4, 0, 0), 'UpperTorso': (-0.26, 0.1, 0), 'Head': (-0.06, -0.06, 0),
+                                       'LeftUpperArm': (1.25, 0, 0.12)})
+# The hammer lands at frame 8 (HIT in client/src/play/avatar.ts).
+clip('Hammer', [(0, ham_up), (4, mix(ham_up, {'RightUpperArm': (2.85, 0, 0.12)})), (8, ham_hit), (10, ham_bounce), (12, ham_bounce), (20, ham_up)])
+
+drill_hold = {'RightUpperArm': (0.95, 0, -0.12), 'RightLowerArm': (0.3, 0, 0), 'LeftUpperArm': (1.12, 0, 0.42), 'LeftLowerArm': (0.35, 0, 0.1), 'Head': (0.0, -0.06, 0)}
+drill_frames = []
+for i in range(13):
+    push = 0.5 - 0.5 * math.cos(math.tau * i / 12)  # lean in, ease off
+    buzz = 0.022 if i % 2 else -0.022
+    if i in (0, 12):
+        buzz = 0
+    drill_frames.append((i * 4, mix(squat(0.4 + 0.18 * push), drill_hold, {
+        'UpperTorso': (-0.2 - 0.14 * push + buzz * 0.5, 0.05, 0),
+        'RightUpperArm': (0.95 + buzz, 0, -0.12 + buzz),
+        'LeftUpperArm': (1.12 + buzz, 0, 0.42)})))
+clip('Drill', drill_frames)
+
+weld = mix(squat(1.12, 0.14), {'UpperTorso': (-0.34, 0, 0), 'LeftUpperArm': (0.95, 0, 0.05), 'LeftLowerArm': (0.35, 0, 0), 'RightLowerArm': (0.18, 0, 0)})
+clip('Weld', [
+    (0, mix(weld, {'RightUpperArm': (0.98, 0, -0.22), 'Head': (-0.12, 0.1, 0.05)})),
+    (20, mix(weld, {'RightUpperArm': (1.08, 0, 0.02), 'Head': (-0.1, -0.02, 0.05), 'UpperTorso': (-0.36, -0.06, 0)})),
+    (40, mix(weld, {'RightUpperArm': (0.94, 0, 0.16), 'Head': (-0.14, -0.1, 0.02), 'UpperTorso': (-0.34, -0.1, 0)})),
+    (60, mix(weld, {'RightUpperArm': (0.98, 0, -0.22), 'Head': (-0.12, 0.1, 0.05)})),
+])
+
+roll_l = {'LeftUpperArm': (0.1, 0, -0.45), 'LeftLowerArm': (0.95, 0, 0.5)}
+roll_up = mix(squat(0.12), roll_l, {'RightUpperArm': (2.35, 0, 0.02), 'RightLowerArm': (0.12, 0, 0), 'UpperTorso': (0.06, 0.1, 0), 'Head': (0.2, 0, 0)})
+roll_down = mix(squat(0.72), roll_l, {'RightUpperArm': (0.95, 0, 0.05), 'RightLowerArm': (0.35, 0, 0), 'UpperTorso': (-0.18, 0.02, 0), 'Head': (-0.12, 0, 0)})
+clip('Roll', [(0, roll_up), (14, roll_down), (18, roll_down), (32, roll_up), (36, roll_up)])
+
+carry_arms = {'RightUpperArm': (0.62, 0, -0.02), 'LeftUpperArm': (0.62, 0, 0.02), 'RightLowerArm': (0.88, 0, 0), 'LeftLowerArm': (0.88, 0, 0),
+              'UpperTorso': (0.1, 0, 0), 'Head': (0.02, 0, 0)}
+clip('Carry', [(0, mix(walk_a, carry_arms)), (6, mix(walk_pass, carry_arms, {'UpperTorso': (0.1, 0, 0.04)})), (12, mix(mirror(walk_a), carry_arms)),
+               (18, mix(mirror(walk_pass), carry_arms, {'UpperTorso': (0.1, 0, -0.04)})), (24, mix(walk_a, carry_arms))])
+place_down = mix(squat(1.05, 0.14), carry_arms, {'UpperTorso': (-0.62, 0, 0), 'Head': (0.2, 0, 0), 'RightUpperArm': (0.75, 0, -0.02), 'LeftUpperArm': (0.75, 0, 0.02),
+                                                 'RightLowerArm': (0.8, 0, 0), 'LeftLowerArm': (0.8, 0, 0)})
+clip('Place', [(0, mix(squat(0.05), carry_arms)), (12, place_down), (16, place_down)], loop=False)
 
 cast_l = {'LeftUpperArm': (0.4, 0, -0.65), 'LeftLowerArm': (0.3, 0, 0)}
 clip('Cast', [

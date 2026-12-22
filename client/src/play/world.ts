@@ -11,6 +11,7 @@ import { StudioScene } from '../studio/engine/scene';
 import { tagName } from '@shared/avatar';
 import { loadAvatar, useAvatar } from '../lib/avatar';
 import { lookFor } from './avatar';
+import { usePlayChat } from './chat';
 import { loadAvatarParts } from './avatarModel';
 import { Effects } from './effects';
 import { input, Player } from './player';
@@ -93,11 +94,14 @@ export class PlayWorld {
       useEditorUI.subscribe((s, prev) => {
         if (s.meta && !prev.meta && !this.spawned) setTimeout(trySpawn, 0);
       }),
+      // The crew gets to work the moment you press Send, and until the build is done.
+      usePlayChat.subscribe((s) => this.team.setBuilding(s.running, s.asked)),
       onAIEvent((ev) => this.team.onAIEvent(ev)),
       onAIPatch((patch) => this.team.onPatch(patch)),
       usePlaySel.subscribe(() => this.placeSel()),
     );
     trySpawn();
+    this.team.setBuilding(usePlayChat.getState().running, usePlayChat.getState().asked);
 
     // Claude's view_game: show every part (even ones a bot hasn't "built" yet).
     editor.setScreenshotHandler(async (o) => this.capture({ ...o, maxWidth: 1280 }));
@@ -156,9 +160,12 @@ export class PlayWorld {
     const hidden = this.team.hiddenMeshes();
     hidden.forEach((m) => (m.visible = true));
     this.sel.visible = false;
+    const site = this.team.site.root.visible;
+    this.team.site.root.visible = false; // the crew's blueprint isn't part of the game
     try {
       return this.view.capture(opts);
     } finally {
+      this.team.site.root.visible = site;
       hidden.forEach((m) => (m.visible = false));
       this.placeSel();
     }
