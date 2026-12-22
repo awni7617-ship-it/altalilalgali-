@@ -253,6 +253,32 @@ test('removing a computer, signing out everywhere, and deleting the account', as
   assert.deepEqual(site.accountsKept(), ['202']);
 });
 
+test('the Blender page may use threads, and Blender’s own code gets no network', async (t) => {
+  if (!fs.existsSync(path.join(import.meta.dirname, '..', 'dist', 'client', 'blender.html'))) return t.skip('needs npm run build');
+  const rules = async (at: string) => {
+    const r = await fetch(site.url + at);
+    assert.equal(r.status, 200, at);
+    const h = (n: string) => r.headers.get(n) ?? '';
+    return { csp: h('content-security-policy'), opener: h('cross-origin-opener-policy'), embedder: h('cross-origin-embedder-policy'), cache: h('cache-control'), body: await r.text() };
+  };
+  const page = await rules('/blender');
+  assert.match(page.body, /Blender test/);
+  assert.deepEqual([page.opener, page.embedder], ['same-origin', 'require-corp']);
+  assert.match(page.csp, /script-src 'self' 'wasm-unsafe-eval';/);
+  const now = await rules('/blender-runtime/current.json');
+  assert.doesNotMatch(now.cache, /immutable/, 'a new Blender is noticed');
+  const { dir } = JSON.parse(now.body);
+  for (const f of ['worker.js', 'blender.js']) {
+    const code = await rules(`/blender-runtime/${dir}/${f}`);
+    assert.match(code.csp, /^default-src 'none';.*connect-src 'none'$/, `${f} has one set of rules, with no network`);
+    assert.equal(code.embedder, 'require-corp');
+    assert.match(code.cache, /immutable/);
+  }
+  const front = await rules('/');
+  assert.equal(front.opener + front.embedder, '', 'the rest of the site is as it was');
+  assert.match(front.csp, /script-src 'self';/);
+});
+
 test('nothing went wrong on the server along the way', () => {
   assert.doesNotMatch(site.log(), /Error|\[storage\]|\[live\]|\[connect\]/);
 });

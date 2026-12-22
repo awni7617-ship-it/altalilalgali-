@@ -51,6 +51,10 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
 - **Blender.** The characters, accessories and every animation are built by a Blender script
   (`blender/characters.py`), and **Export for Blender** (Play menu or the Studio ribbon) saves your game as a
   `.glb` to open in Blender (File → Import → glTF 2.0) for modeling, lighting or animation.
+- **Blender in the browser (being tried out).** The page `/blender` runs real Blender 5.3 inside the browser and
+  makes a car, a house or a tree with it, to find out which phones can. The 34 MB it needs come from
+  [`@knervous/blender-web`](https://www.npmjs.com/package/@knervous/blender-web) (GPL-3.0-or-later; its licence is
+  served next to it), and Blender's code runs with no network access.
 - **Studio-style editor.** 3D viewport, Explorer, Properties, Output, a ribbon (Home / Model / UI / View), move,
   scale and rotate tools with snapping, drag-to-place, copy/paste, group, anchor, lock, undo/redo, and a
   right-click Insert Object menu.
@@ -367,6 +371,8 @@ npm run test:cloudflare   # the website tests again, on Cloudflare's own runtime
   site; its plans are in `shared/blueprint.ts` and never go into the game), `effects.ts` (live particles),
   `chat.ts`, `usage.ts` and `PlayView.tsx` (the phone HUD). `shared/agents.ts` maps Claude's tool calls to the
   helper who does them, and adds the Play-mode instructions (short replies plus `IDEAS:` next steps).
+- Blender in the browser: `client/src/blender/` (page, runner, models), `server/blender.ts` and
+  `scripts/build-cloudflare.mjs` (its browser rules), `scripts/blender-runtime.mjs` (puts Blender in the build).
 - Characters: `blender/characters.py` builds `client/src/play/models/characters.glb` (rig, body, hats,
   hair, tools and 22 animations) with Blender's Python module: `pip install bpy`, then `npm run build:models`.
   `client/src/play/rig.ts` loads it and plays the clips; `avatar.ts` dresses you and the five helpers.

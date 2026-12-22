@@ -1,0 +1,134 @@
+/* The Blender test page. */
+body {
+  overflow: auto;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 720px;
+  min-height: 100%;
+  height: auto;
+  margin: 0 auto;
+  padding: calc(10px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  font-size: 16px;
+  line-height: 1.45;
+}
+#root a {
+  color: var(--text2);
+}
+.bt-back {
+  display: inline-block;
+  padding: 10px 12px 10px 0;
+  text-decoration: none;
+}
+#root h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.bt-lead,
+.bt-fine {
+  margin: 0;
+  color: var(--text2);
+}
+.bt-fine {
+  font-size: 13px;
+  color: #9a9ea7;
+}
+.bt-picks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.bt-picks button {
+  min-height: 50px;
+  border-radius: 12px;
+  background: var(--brand-1);
+  color: #1d2413;
+  font-weight: 700;
+}
+.bt-picks button:disabled {
+  background: var(--bg2);
+  color: var(--text2);
+  opacity: 1;
+  cursor: default;
+}
+.bt-picks button.on:disabled {
+  box-shadow: inset 0 0 0 2px var(--brand-1);
+  color: var(--text);
+}
+.bt-stage {
+  position: relative;
+  height: min(46vh, 420px);
+  min-height: 260px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--bg1);
+}
+.bt-view,
+.bt-note {
+  position: absolute;
+  inset: 0;
+}
+.bt-view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.bt-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bt-note:empty {
+  display: none;
+}
+.bt-note i {
+  width: min(240px, 70%);
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg3);
+  overflow: hidden;
+}
+.bt-note b {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--brand-1);
+  transition: width 0.3s;
+}
+.bt-note small {
+  color: var(--text2);
+  font-weight: 400;
+}
+.bt-result {
+  scroll-margin-bottom: 20px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg1);
+  box-shadow: inset 0 0 0 1.5px var(--err);
+}
+.bt-result.good {
+  box-shadow: inset 0 0 0 1.5px var(--ok);
+}
+.bt-result h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+.bt-result p {
+  margin: 0;
+}
+.bt-result small {
+  display: block;
+  margin-top: 8px;
+  color: var(--text2);
+  overflow-wrap: anywhere;
+}

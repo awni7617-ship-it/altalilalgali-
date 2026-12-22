@@ -47,6 +47,8 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       chunkSizeWarningLimit: 1500,
       rollupOptions: {
+        // The Blender page is its own document: the browser rules Blender needs would get in the way of the rest.
+        input: artifact ? undefined : { main: path.resolve(import.meta.dirname, 'client/index.html'), blender: path.resolve(import.meta.dirname, 'client/blender.html') },
         output: {
           manualChunks(id) {
             if (id.includes('node_modules/three')) return 'three';

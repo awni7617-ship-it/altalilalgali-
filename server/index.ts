@@ -20,6 +20,7 @@ import { isUserId, RobloxAvatars } from './roblox';
 import { ask, askOnce, claudeStatus, dropUser, EFFORTS, getUsage, isRunning, isUserBusy, MODELS, queueOf, runAccess, saveRuns, stopAll, stopRun, unqueue } from './claude';
 import { publishProject } from './publish';
 import { attachRealtime, broadcast, closeUser, isOpenInBrowser, isUserOnline, serverPatch } from './realtime';
+import { blenderFiles } from './blender';
 import { pressed } from './static';
 import { deleteAccount, evictStores, flushAll, LimitError, myStore, userStore, validKvKey, type Store } from './storage';
 import { buildMcpServer, type ToolContext } from './tools';
@@ -596,6 +597,7 @@ if (SITE) attachBridge(server);
 async function setupClient() {
   const dist = path.join(ROOT_DIR, 'dist', 'client');
   if (IS_PROD && fs.existsSync(path.join(dist, 'index.html'))) {
+    blenderFiles(app, dist, CSP);
     app.use('/assets', pressed(path.join(dist, 'assets')), express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '1y' }));
     app.use(express.static(dist, { index: false, maxAge: '1h' }));
     app.get('/{*splat}', (req, res) => {

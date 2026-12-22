@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --clear-screen=false server/index.ts",
-    "build": "vite build && esbuild server/index.ts --bundle --platform=node --format=esm --target=node20 --packages=external --outfile=dist/server/index.js && npm run build:connect",
+    "build": "vite build && node scripts/blender-runtime.mjs && esbuild server/index.ts --bundle --platform=node --format=esm --target=node20 --packages=external --outfile=dist/server/index.js && npm run build:connect",
     "build:connect": "esbuild connect/cli.ts --bundle --platform=node --format=cjs --target=node18 --banner:js=\"#!/usr/bin/env node\" --external:bufferutil --external:utf-8-validate --outfile=dist/connect/zest-connect.cjs",
     "start": "node dist/server/index.js",
     "build:artifact": "vite build --mode artifact",
@@ -37,6 +37,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@knervous/blender-web": "0.0.5",
     "@lezer/highlight": "^1.2.5",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",

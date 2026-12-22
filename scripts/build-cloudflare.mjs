@@ -71,6 +71,10 @@ const rules = [
   "form-action 'self'",
   "frame-ancestors 'none'",
 ].join('; ');
+// Blender (see server/blender.ts, which says the same for Zest on a normal server): threads need a page
+// that is cut off from other websites, and Blender's own code gets no network at all.
+const blenderPage = rules.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'");
+const blenderCode = "default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'none'";
 fs.writeFileSync(
   path.join(root, 'dist', 'client', '_headers'),
   `/*
@@ -80,6 +84,18 @@ fs.writeFileSync(
   Referrer-Policy: same-origin
   Strict-Transport-Security: max-age=31536000
 /assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/blender
+  ! Content-Security-Policy
+  Content-Security-Policy: ${blenderPage}
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+/blender-runtime/*
+  ! Content-Security-Policy
+  Content-Security-Policy: ${blenderCode}
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+/blender-runtime/:build/*
   Cache-Control: public, max-age=31536000, immutable
 `,
 );
