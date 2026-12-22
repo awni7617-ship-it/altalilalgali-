@@ -52,7 +52,7 @@ export function Landing({ auth }: { auth: AuthStatus }) {
             </div>
           )}
           {linking && !error && <div className="notice ok">Sign in first, then you can link your computer.</div>}
-          <h1>Describe a Roblox game. Walk around in it while it’s built.</h1>
+          <h1>Describe a Roblox game. Play it in your browser.</h1>
           <p>Your own Claude builds the map, the scripts and the menus around you. When you like it, download the place file and open it in Roblox Studio.</p>
           {ownLogin() ? <AccountForm fresh={!!auth.fresh} code={code} next={next} signedInAs={auth.user?.displayName} /> : <SignIn next={next} configured={configured} />}
           {configured && (

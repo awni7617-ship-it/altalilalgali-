@@ -186,3 +186,15 @@ test('an avatar file is stood up, turned to face -Z and cut into parts', () => {
   // The hat sat toward the face (+Z, the front when facing +Z): it's still at the front, now -Z.
   assert.ok(head.min.z < -0.85 && head.max.z < 0.61, 'the front stays the front');
 });
+
+test('pictures by asset id: asked for once, and only shown from Roblox’s own picture servers', async () => {
+  const asked: string[] = [];
+  const f = (async (u: string | URL) => {
+    asked.push(String(u));
+    return Response.json({ data: [{ targetId: 11, state: 'Completed', imageUrl: 'https://tr.rbxcdn.com/a.png' }, { targetId: 12, state: 'Completed', imageUrl: 'https://evil.example/b.png' }, { targetId: 13, state: 'Blocked' }] });
+  }) as typeof fetch;
+  const r = new RobloxAvatars({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'zest-pics-')), fileBase: '/x/', fetch: f, pollMs: 1 });
+  assert.deepEqual(await r.images(['11', '12', '13']), { 11: 'https://tr.rbxcdn.com/a.png' });
+  assert.deepEqual(await r.images(['11']), { 11: 'https://tr.rbxcdn.com/a.png' });
+  assert.equal(asked.length, 1);
+});

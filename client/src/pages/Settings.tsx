@@ -1101,7 +1101,7 @@ function AboutSection() {
         </ul>
         <h3>Good to know</h3>
         <ul>
-          <li>Scripts don’t run in this editor. Press Play in Roblox Studio to test gameplay.</li>
+          <li>Press the green Play button to really play your game here: scripts, shops, coins and saves all run. Test with friends in Roblox Studio before you publish.</li>
           <li>Meshes, decals and sounds need asset ids from Roblox; Claude won’t invent ids.</li>
           <li>Zest Studio is an independent tool. It is not made by or affiliated with Roblox.</li>
         </ul>

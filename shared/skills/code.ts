@@ -293,14 +293,14 @@ Keep a speed sanity check on the server with generous limits (higher than your f
   },
   {
     id: 'debugging-testing',
-    name: 'Debugging & testing in Roblox Studio',
+    name: 'Debugging & testing',
     cat: 'code',
     summary: 'How to explain testing to the user: Play/Run/Start Server, Output window, common errors and what they mean, test checklists.',
     keywords: ['debug', 'debugging', 'bug', 'bugs', 'error', 'errors', 'not working', "doesn't work", 'broken', 'fix', 'test', 'testing', 'output', 'console', 'crash', 'infinite yield'],
     body: `
-Scripts don't run in Zest Studio, so give the user a short test plan for Roblox Studio after building gameplay.
+The quickest test is Zest's own Play button: scripts run right in the browser. Errors show as an orange ⚠ button at the top of the game, and "Ask Claude to fix it" sends them to you with the script and line. After building gameplay, give the user one or two things to try there. Roblox Studio is for what Play can't do: several players, real asset ids, Terrain, real purchases.
 
-## How to test
+## How to test in Roblox Studio
 1. Download the .rbxlx (Download button), open it in Roblox Studio.
 2. View → Output (shows errors in red, prints in white). F9 opens the in-game console.
 3. Home → Play (F5) to test as a player; Run (F8) to watch the server only; Test → Start with 2+ Players for multiplayer and remotes.

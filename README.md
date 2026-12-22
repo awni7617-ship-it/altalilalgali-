@@ -17,6 +17,11 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
   - **They build the whole time.** The moment you press Send, hard hats go on: a blueprint of what you asked
     for appears in front of you ("make a house" gets a house), and the helpers carry blocks over, hammer,
     drill, weld and paint until Claude is done. Building from the Claude app starts them too.
+  - **Press Play and really play it.** When a build is done, the green **Play** button runs your game right in the
+    browser, on your phone too: the scripts Claude wrote, coins and leaderboards, shops and menus, tools, doors,
+    enemies, checkpoints and saves. Stop, restart or reset from the menu, and if a script breaks, **Ask Claude to
+    fix it** sends it the error. A few things only exist on Roblox itself: other players, real purchases, and
+    sounds, meshes and animations from Roblox's library (you hear similar made-up sounds).
   - **Walk and jump** with an on-screen joystick and jump button (or WASD and Space). Drag to look around,
     pinch to zoom, and **tap anything** to point at it ("make *this* bigger").
   - **Usage left** in the top-left corner shows how much of your Claude plan is left (5-hour and weekly
@@ -321,7 +326,9 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 ## Good to know
 
 - **Saving is automatic.** Projects live in `data/projects/`. Back that folder up to keep your games safe.
-- **Scripts don't run in Zest.** It edits and exports them. Test gameplay in Roblox Studio.
+- **Play is a close copy, not Roblox itself.** Zest runs your scripts with its own Luau engine and its own version of
+  Roblox's parts, players and screens, for one player. Test in Roblox Studio before you publish, above all
+  anything with several players, purchases, Terrain, or meshes, sounds and animations by asset id.
 - MeshParts, Unions and Terrain from imported places show as simple boxes (or not at all) but are exported
   exactly as they came in.
 - Binary `.rbxl` files can't be imported. In Roblox Studio use **File → Save to File As…** and pick **.rbxlx**.

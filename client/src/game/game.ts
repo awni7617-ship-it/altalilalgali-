@@ -137,6 +137,7 @@ export class Game {
     if (parent) i.setParent(parent);
     return i;
   }
+  isService = (name: string) => !!classInfo(name)?.service;
   service(name: string): Instance {
     let s = this.services.get(name);
     if (!s) {

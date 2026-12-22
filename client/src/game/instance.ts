@@ -262,6 +262,7 @@ export class Instance extends Host {
         return this.signal(key);
       }
       for (const c of this.seen()) if (c.name === key) return c;
+      if (this === this.g.root && this.g.isService(key)) return this.g.service(key); // game.Debris
     }
     throw new LuaError(`${String(key)} is not a valid member of ${this.cls.name} "${this.fullName()}"`);
   }

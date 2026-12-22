@@ -10,7 +10,7 @@ import type { Doc, Inst } from '@shared/types';
 import { editor, useEditorUI, type Tool } from '../editor';
 import { CameraController } from './camera';
 import { drawGui, layoutGui } from './guiLayout';
-import { acquireMaterial, materialKey, overlayTexture, releaseMaterial } from './materials';
+import { acquireMaterial, materialKey, overlayTexture, releaseMaterial, setShine } from './materials';
 
 const D2R = Math.PI / 180;
 
@@ -614,6 +614,7 @@ export class StudioScene {
     this.ambient.color.setRGB(amb[0], amb[1], amb[2], THREE.SRGBColorSpace);
     this.ambient.intensity = 0.9;
     this.hemi.intensity = 0.35 + day * 0.9;
+    setShine(0.12 + day * 0.88);
     this.hemi.color.setRGB(0.55 + out[0] * 0.4, 0.65 + out[1] * 0.35, 0.8 + out[2] * 0.2, THREE.SRGBColorSpace);
 
     const sky = this.sky.material as THREE.ShaderMaterial;

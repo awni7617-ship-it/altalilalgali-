@@ -213,6 +213,25 @@ test('running, game time and test purchases', () => {
   assert.deepEqual(t.out, ['coins for Sam']);
 });
 
+test('small things real scripts lean on: game.Debris, welds that start on, signs and lists that size themselves', () => {
+  const sign: Node = ['SurfaceGui', 'Sign', { PixelsPerStud: 40 }, [['TextLabel', 'T', { Text: 'Hi', Size: [1, 0, 1, 0] }]]];
+  const t = play(place({
+    Workspace: [P('Board', [0, 5, -12], [8, 4, 1], {}, [sign]), P('Base', [20, 1, 0]), P('Loose', [20, 3, 0], [1, 1, 1], { Anchored: false })],
+    StarterGui: [['ScreenGui', 'Shop', {}, [['ScrollingFrame', 'List', { AutomaticCanvasSize: 'Y', Size: [0, 200, 0, 100], CanvasSize: [0, 0, 0, 0] }, [['UIListLayout', 'L', {}], ...[1, 2, 3, 4].map((n): Node => ['Frame', 'F' + n, { Size: [1, 0, 0, 60] }])]]]]],
+    ServerScriptService: [script('S', `
+local p = Instance.new("Part") p.Name = "Gone" p.Anchored = true p.Parent = workspace
+game.Debris:AddItem(p, 0.5)
+local w = Instance.new("WeldConstraint") w.Part0 = workspace.Base w.Part1 = workspace.Loose w.Parent = workspace.Base
+print(w.Enabled, workspace.Board.Sign.SizingMode.Name, game.TweenService.ClassName)
+print(pcall(function() return game.NotAThing end))`)],
+  })).run(1.5);
+  assert.deepEqual(t.out, ['true PixelsPerStud TweenService', 'false ServerScriptService.S:6: NotAThing is not a valid member of DataModel "Game"']);
+  assert.equal(t.g.workspace.child('Gone'), undefined);
+  near(t.part('Workspace.Loose').cf.y, 3, 0.05, 'the welded part stays up:');
+  const list = t.g.m.local.child('PlayerGui')!.child('Shop')!.child('List')!;
+  near((list.get('AbsoluteCanvasSize') as { y: number }).y, 264, 1, 'the list is as tall as what is in it (4 rows, 3 gaps of 8):');
+});
+
 test('a script that breaks says which script and line, and the rest of the game goes on', () => {
   const t = play(place({ ServerScriptService: [script('Broken', 'local x = workspace.Nothing\nprint(x)'), script('Typo', 'local a = = 1'), script('Fine', 'task.wait(0.5) print("still here")')] })).run(1);
   assert.deepEqual(t.out, ['still here']);

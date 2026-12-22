@@ -234,6 +234,31 @@ function detailTexture(material: string): THREE.Texture | null {
 
 const cache = new Map<string, { mat: THREE.MeshStandardMaterial; refs: number }>();
 
+/** A small painted sky and ground. Shiny things reflect it; with nothing to reflect, metal is black. */
+let skyMap: THREE.Texture | undefined;
+let shine = 1;
+function reflections(): THREE.Texture {
+  if (skyMap) return skyMap;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 64;
+  const c = canvas.getContext('2d')!;
+  const g = c.createLinearGradient(0, 0, 0, 64);
+  for (const [at, col] of [[0, '#8fb8ea'], [0.4, '#dfeefb'], [0.5, '#ffffff'], [0.52, '#a9a49c'], [1, '#6f6a64']] as const) g.addColorStop(at, col);
+  c.fillStyle = g;
+  c.fillRect(0, 0, 128, 64);
+  skyMap = new THREE.CanvasTexture(canvas);
+  skyMap.mapping = THREE.EquirectangularReflectionMapping;
+  skyMap.colorSpace = THREE.SRGBColorSpace;
+  return skyMap;
+}
+/** How bright the reflections are: 1 at noon, close to 0 at night. */
+export function setShine(v: number) {
+  if (Math.abs(v - shine) < 0.02) return;
+  shine = v;
+  for (const { mat } of cache.values()) mat.envMapIntensity = v;
+}
+
 export function materialKey(color: number[], material: string, transparency: number, reflectance: number) {
   const c = color.map((v) => Math.round(v * 255)).join(',');
   return `${material}|${c}|${Math.round(transparency * 100)}|${Math.round(reflectance * 100)}`;
@@ -253,6 +278,10 @@ export function acquireMaterial(color: number[], material: string, transparency:
     roughness: Math.max(0.04, info.rough - reflectance * 0.6),
     metalness: Math.min(1, info.metal + reflectance * 0.5),
   });
+  if (mat.metalness > 0 && material !== 'Neon' && material !== 'ForceField') {
+    mat.envMap = reflections();
+    mat.envMapIntensity = shine;
+  }
   let opacity = 1 - transparency;
   if (material === 'Neon') {
     mat.emissive = col.clone();
