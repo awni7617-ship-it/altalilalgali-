@@ -613,7 +613,7 @@ export class StudioScene {
     const out = (lp.OutdoorAmbient as number[]) ?? [0.5, 0.5, 0.5];
     this.ambient.color.setRGB(amb[0], amb[1], amb[2], THREE.SRGBColorSpace);
     this.ambient.intensity = 0.9;
-    this.hemi.intensity = 0.35 + day * 0.9;
+    this.hemi.intensity = 0.85 + day * 0.4; // night is dim, not black: people play on phones, outdoors
     setShine(0.12 + day * 0.88);
     this.hemi.color.setRGB(0.55 + out[0] * 0.4, 0.65 + out[1] * 0.35, 0.8 + out[2] * 0.2, THREE.SRGBColorSpace);
 
