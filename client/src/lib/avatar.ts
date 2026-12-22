@@ -101,7 +101,7 @@ let autoTried = false;
  * session; quietly, since the Avatar page has a button for it).
  */
 export async function autoLinkRoblox(user: SessionUser) {
-  if (__ARTIFACT__ || user.local || autoTried) return;
+  if (__ARTIFACT__ || user.local || user.own || autoTried) return;
   autoTried = true;
   const prefs = await loadAvatar();
   if (prefs.roblox) return;

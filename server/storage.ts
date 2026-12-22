@@ -567,7 +567,7 @@ export const countUsers = () => (fs.existsSync(USERS) ? fs.readdirSync(USERS).fi
 
 /** Sign-in: make the account the first time, refresh its name and picture after that. */
 export function openAccount(info: { userId: string; username: string; displayName: string; avatar?: string }): Store {
-  if (!validUid(info.userId)) throw new Error('Roblox sent an account without an id.');
+  if (!validUid(info.userId)) throw new Error('That account has no id.');
   let store = userStore(info.userId);
   if (!store) {
     if (LIMITS.users && countUsers() >= LIMITS.users) throw new LimitError('Zest is full right now, so it can’t take new accounts. Please try again later.');
@@ -575,7 +575,7 @@ export function openAccount(info: { userId: string; username: string; displayNam
     stores.set(info.userId, store);
   }
   const prev = store.account();
-  store.saveAccount({ ...info, createdAt: prev?.createdAt ?? Date.now(), lastSeen: Date.now(), sessions: prev?.sessions ?? 1 });
+  store.saveAccount({ ...info, createdAt: prev?.createdAt ?? Date.now(), lastSeen: Date.now(), sessions: prev?.sessions ?? Math.floor(Date.now() / 1000) }); // (never one an older, deleted account had)
   return store;
 }
 

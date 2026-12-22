@@ -26,7 +26,9 @@ import { Markdown } from '../components/Markdown';
 import { Modal } from '../components/Modal';
 import { fileBase, saveFile } from '../lib/files';
 import { loadSettings, saveSettings, useSettings } from '../lib/settings';
-import { isPrivate, isSite } from '../lib/site';
+import { CopyLine } from '../components/CopyLine';
+import { PasswordInput } from '../components/AccountForm';
+import { isPrivate, isSite, ownLogin } from '../lib/site';
 import { storageKind, store } from '../local/store';
 import { Glyph, type GlyphName } from '../studio/icons';
 
@@ -834,7 +836,7 @@ function StorageSection() {
 
 const mb = (n: number) => (n < 1024 * 1024 ? 'under 1 MB' : `${Math.round(n / 1024 / 1024)} MB`);
 
-/** A private site: the owner adds friends by Roblox username. */
+/** A private site: the owner invites friends with a link (or, with Roblox sign-in, adds them by Roblox username). */
 function PeopleSection() {
   const [info, setInfo] = useState<PeopleInfo | null>(null);
   const [name, setName] = useState('');
@@ -842,17 +844,21 @@ function PeopleSection() {
   const [err, setErr] = useState('');
   const [added, setAdded] = useState('');
   const [copied, setCopied] = useState(false);
+  /** Own accounts: the invite link that was just made, and for whom. */
+  const [link, setLink] = useState<{ for: string; url: string; again: boolean } | null>(null);
   useEffect(() => void api.people().then(setInfo, (e) => setErr((e as Error).message)), []);
   const change = async (f: () => Promise<PeopleInfo>) => {
     setBusy(true);
     setErr('');
     setAdded('');
+    setLink(null);
     try {
-      setInfo(await f());
-      return true;
+      const now = await f();
+      setInfo(now);
+      return now;
     } catch (e) {
       setErr((e as Error).message);
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }
@@ -864,9 +870,7 @@ function PeopleSection() {
       </span>
       <div className="set-label">
         <b>{p.displayName || p.username}</b>
-        <small>
-          @{p.username} · {note}
-        </small>
+        <small>{ownLogin() ? note : `@${p.username} · ${note}`}</small>
       </div>
       {end}
     </div>
@@ -898,6 +902,20 @@ function PeopleSection() {
           </button>
         </div>
       )}
+      {link && (
+        <div className="set-card invite-card" role="status">
+          <h3>{link.again ? `A new link for ${link.for}` : `Invite ${link.for}`}</h3>
+          <p className="muted">
+            Send this link to {link.for}. They pick {link.again ? 'a new' : 'their own'} password and {link.again ? 'they’re back in' : 'they’re in'}. It works once, for a week.
+          </p>
+          <CopyLine text={link.url} />
+          {'share' in navigator && (
+            <button className="btn primary" onClick={() => void navigator.share({ title: 'Zest Studio', text: `${link.for}, here’s your way into Zest:`, url: link.url }).catch(() => undefined)}>
+              Send the link
+            </button>
+          )}
+        </div>
+      )}
       {info?.mine && (
         <div className="set-card">
           <h3>Add a friend</h3>
@@ -906,14 +924,16 @@ function PeopleSection() {
             onSubmit={async (e) => {
               e.preventDefault();
               const who = name.trim().replace(/^@/, '');
-              if (who && (await change(() => api.addPerson(who)))) {
-                setAdded(who);
+              const now = who && (await change(() => api.addPerson(who)));
+              if (now) {
+                if (now.link) setLink({ for: who, url: now.link, again: false });
+                else setAdded(who);
                 setCopied(false);
                 setName('');
               }
             }}
           >
-            <input className="wide-input" value={name} placeholder="Roblox username" aria-label="Roblox username" autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(e) => setName(e.target.value)} />
+            <input className="wide-input" value={name} placeholder={ownLogin() ? 'Their name' : 'Roblox username'} aria-label={ownLogin() ? 'Their name' : 'Roblox username'} autoComplete="off" autoCapitalize={ownLogin() ? 'words' : 'none'} spellCheck={false} onChange={(e) => setName(e.target.value)} />
             <button className="btn primary" disabled={busy || !name.trim()}>
               {busy ? 'Adding…' : 'Add'}
             </button>
@@ -926,23 +946,67 @@ function PeopleSection() {
         {info?.players.map((p) =>
           row(
             p,
-            p.joined ? 'has joined' : 'hasn’t signed in yet',
+            p.joined ? 'has joined' : ownLogin() ? 'hasn’t used the link yet' : 'hasn’t signed in yet',
             info.mine && (
+              <>
+              {ownLogin() && (
+                <button className="btn" disabled={busy} onClick={() => void change(() => api.personLink(p.username)).then((now) => now?.link && setLink({ for: p.username, url: now.link, again: !!p.joined }))}>
+                  New link
+                </button>
+              )}
               <button
                 className="btn"
                 disabled={busy}
                 onClick={async () => {
-                  if (await askConfirm(`Remove @${p.username}? They’re signed out at once. Their games stay saved in case you add them again.`, { ok: 'Remove', danger: true })) void change(() => api.removePerson(p.username));
+                  if (await askConfirm(`Remove ${ownLogin() ? '' : '@'}${p.username}? They’re signed out at once. Their games stay saved in case you add them again.`, { ok: 'Remove', danger: true })) void change(() => api.removePerson(p.username));
                 }}
               >
                 Remove
               </button>
+              </>
             ),
           ),
         )}
         {info && !info.players.length && <p className="muted">{info.mine ? 'Just you so far.' : 'Nobody else yet.'}</p>}
       </div>
     </div>
+  );
+}
+
+function NewPassword() {
+  const [old, setOld] = useState('');
+  const [next, setNext] = useState('');
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="set-card acc-change"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          await api.changePassword(old, next);
+          setMsg({ kind: 'ok', text: 'Your password is changed. Other devices have to sign in again.' });
+          setOld('');
+          setNext('');
+        } catch (x) {
+          setMsg({ kind: 'err', text: (x as Error).message });
+        }
+        setBusy(false);
+      }}
+    >
+      <h3>Change password</h3>
+      {msg && (
+        <div className={`notice ${msg.kind}`} role="status">
+          {msg.text}
+        </div>
+      )}
+      <PasswordInput value={old} set={setOld} label="Your password now" />
+      <PasswordInput value={next} set={setNext} label="New password" fresh />
+      <button className="btn" disabled={busy || !old || next.length < 8}>
+        Change password
+      </button>
+    </form>
   );
 }
 
@@ -968,7 +1032,7 @@ function AccountSection() {
       <div className="set-intro">
         <div>
           <h1>Account</h1>
-          <p>{me ? `Signed in as ${me.displayName} (@${me.username}). ${me.games} of ${me.maxGames} games, using ${mb(me.usedBytes)} of ${mb(me.maxBytes)}.` : 'Loading…'}</p>
+          <p>{me ? `Signed in as ${me.displayName}${ownLogin() ? '' : ` (@${me.username})`}. ${me.games} of ${me.maxGames} games, using ${mb(me.usedBytes)} of ${mb(me.maxBytes)}.` : 'Loading…'}</p>
         </div>
       </div>
       {err && <div className="notice err">{err}</div>}
@@ -992,13 +1056,15 @@ function AccountSection() {
           </button>
         </div>
       </div>
+      {ownLogin() && <NewPassword />}
       <div className="set-card danger-card">
         <h3>Delete account</h3>
         <p className="muted">
           Erases your games, chats, thumbnails, settings and linked computers from this website. It can’t be undone. Download your games first (Storage &amp; backup).
+          {ownLogin() && ' If this is your own Zest, you stay its owner and can sign in again to start fresh.'}
         </p>
         <div className="set-row">
-          <input className="wide-input" value={typed} placeholder={me ? `Type ${me.username} to confirm` : ''} aria-label="Your Roblox username" autoComplete="off" autoCapitalize="none" onChange={(e) => setTyped(e.target.value)} />
+          <input className="wide-input" value={typed} placeholder={me ? `Type ${me.username} to confirm` : ''} aria-label={ownLogin() ? 'Your name' : 'Your Roblox username'} autoComplete="off" autoCapitalize="none" onChange={(e) => setTyped(e.target.value)} />
           <button className="btn danger" disabled={busy || !me || typed.trim().replace(/^@/, '').toLowerCase() !== me.username.toLowerCase()} onClick={() => void leave(() => api.deleteAccount(typed))}>
             Delete my account
           </button>

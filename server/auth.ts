@@ -1,13 +1,15 @@
 // "Sign in with Roblox" (OAuth 2.0 + PKCE) and signed session cookies. Roblox's own page does the
-// sign-in: Zest never sees a password. A personal studio belongs to one Roblox account (the owner);
-// a website (site mode) opens an account for everyone who signs in.
+// sign-in: Zest never sees a Roblox password. A personal studio belongs to one Roblox account (the
+// owner); a website (site mode) opens an account for everyone who signs in. A private site without a
+// Roblox app has its own names and passwords instead (accounts.ts).
 
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response, Router } from 'express';
 import express from 'express';
-import { canPublish, CONTACT, PRIVATE, PUBLIC_URL, ROBLOX, ROBLOX_OAUTH, robloxConfigured, SESSION_SECRET, SITE } from './config';
+import { accountRoutes } from './accounts';
+import { canPublish, CONTACT, OWN_LOGIN, PRIVATE, PUBLIC_URL, ROBLOX, ROBLOX_OAUTH, robloxConfigured, SESSION_SECRET, SITE } from './config';
 import { perIp } from './limits';
-import { admit } from './players';
+import { admit, people, type Player } from './players';
 import { LimitError, myStore, openAccount, userStore, type Store } from './storage';
 
 export interface SessionUser {
@@ -16,6 +18,8 @@ export interface SessionUser {
   displayName: string;
   avatar?: string;
   local?: boolean;
+  /** An account of this site: there is no Roblox account behind it. */
+  own?: boolean;
 }
 
 /** Who is asking, and the only store they can touch. */
@@ -82,7 +86,7 @@ export function sessionFromCookieHeader(header: string | undefined): Session | u
     const account = store?.account();
     // Deleted accounts and "sign out everywhere" end the session.
     if (!store || !account || account.sessions !== s.sv) return undefined;
-    return { user: { userId: account.userId, username: account.username, displayName: account.displayName, avatar: account.avatar }, store };
+    return { user: { userId: account.userId, username: account.username, displayName: account.displayName, avatar: account.avatar, own: OWN_LOGIN || undefined }, store };
   }
   // If Roblox sign-in got configured after using local mode, local sessions stop working.
   if (s.local && !localModeAllowed()) return undefined;
@@ -174,16 +178,42 @@ function localPath(v: unknown): string {
   }
 }
 
+/** A website's session cookie for this account. */
+function giveSession(res: Response, store: Store) {
+  const a = store.account()!;
+  setCookie(res, COOKIE, sign({ userId: a.userId, sv: a.sessions, exp: Date.now() + MAX_AGE }), MAX_AGE);
+}
+
+/** Own accounts: a new password ends every other session. */
+export function renewSessions(res: Response, store: Store) {
+  const a = store.account()!;
+  store.saveAccount({ ...a, sessions: a.sessions + 1 });
+  giveSession(res, store);
+}
+
 export function authRouter(): Router {
   const r = express.Router();
+  r.use(
+    accountRoutes((res: Response, p: Player, fresh) => {
+      const store = openAccount({ userId: p.userId!, username: p.username, displayName: p.displayName || p.username });
+      if (fresh) renewSessions(res, store);
+      else giveSession(res, store);
+      res.json({ ok: true });
+    }),
+  );
 
   r.get('/auth/status', (req, res) => {
-    const u = sessionFromCookieHeader(req.headers.cookie)?.user;
+    const session = sessionFromCookieHeader(req.headers.cookie);
+    const u = session?.user;
+    // Whoever keeps coming back stays signed in.
+    if (SITE && session && (verify<{ exp: number }>(parseCookies(req.headers.cookie)[COOKIE])?.exp ?? 0) < Date.now() + MAX_AGE - 24 * 3600_000) giveSession(res, session.store);
     res.json({
       user: u ?? null,
       site: SITE,
       contact: SITE ? CONTACT : undefined,
       private: PRIVATE || undefined,
+      ownLogin: OWN_LOGIN || undefined,
+      fresh: (OWN_LOGIN && !people().owner) || undefined,
       robloxConfigured: robloxConfigured(),
       localAllowed: localModeAllowed() && isLoopback(req),
       ownerLocked: !SITE && !!(ROBLOX.owner || myStore().getSettings().owner),

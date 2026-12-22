@@ -34,7 +34,8 @@ export class Zest extends DurableObject<Env> {
     env.NODE_ENV = 'production';
     env.DATA_DIR = '/data';
     env.PORT = String(PORT);
-    env.PUBLIC_URL ||= new URL(req.url).origin;
+    const at = new URL(req.url);
+    env.PUBLIC_URL ||= /^(localhost|127\.0\.0\.1)$/.test(at.hostname) ? at.origin : `https://${at.host}`;
     const files = databaseFiles(this.ctx.storage, { [`${process.cwd().replace(/\/$/, '')}/dist/connect/zest-connect.cjs`]: connectSource });
     const own: Record<string, unknown> = {
       fs: files,

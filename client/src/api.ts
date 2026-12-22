@@ -28,6 +28,8 @@ export interface SessionUser {
   displayName: string;
   avatar?: string;
   local?: boolean;
+  /** An account of this site, without a Roblox account behind it. */
+  own?: boolean;
 }
 
 export interface AuthStatus {
@@ -40,6 +42,10 @@ export interface AuthStatus {
   site?: boolean;
   /** Only the owner and the people they add can sign in. */
   private?: boolean;
+  /** People sign in with a name and a password of this site, not with Roblox. */
+  ownLogin?: boolean;
+  /** Nobody has an account here yet: the next one is the owner's. */
+  fresh?: boolean;
   contact?: string;
 }
 
@@ -77,6 +83,8 @@ export interface PeopleInfo {
   /** You are the owner, so you can change the list. */
   mine: boolean;
   max: number;
+  /** An invite link that was just made. */
+  link?: string;
 }
 
 export interface AccountInfo {
@@ -210,15 +218,21 @@ const serverApi = {
   connectRemove: (id: string) => req('DELETE', `/api/connect/devices/${encodeURIComponent(id)}`),
   people: () => req<PeopleInfo>('GET', '/api/people'),
   addPerson: (username: string) => req<PeopleInfo>('POST', '/api/people', { username }),
+  personLink: (username: string) => req<PeopleInfo>('POST', `/api/people/${encodeURIComponent(username)}/link`),
   removePerson: (username: string) => req<PeopleInfo>('DELETE', `/api/people/${encodeURIComponent(username)}`),
   account: () => req<AccountInfo>('GET', '/api/account'),
+  changePassword: (old: string, password: string) => req('POST', '/api/account/password', { old, password }),
+  claim: (name: string, password: string) => req('POST', '/auth/claim', { name, password }),
+  signIn: (name: string, password: string) => req('POST', '/auth/password', { name, password }),
+  invite: (code: string) => req<{ name: string; owner?: string; again: boolean }>('GET', `/auth/invite?code=${encodeURIComponent(code)}`),
+  join: (code: string, password: string) => req('POST', '/auth/join', { code, password }),
   signOutEverywhere: () => req('POST', '/api/account/signout-everywhere'),
   deleteAccount: (username: string) => req('POST', '/api/account/delete', { username }),
   /** Your Roblox avatar (signed-in account, or any account by @username): public info only. */
   robloxAvatar: (body: { username?: string; refresh?: boolean }) => req<RobloxAvatarInfo>('POST', '/api/roblox/avatar', body),
 };
 
-type SiteOnly = 'connectInfo' | 'connectLook' | 'connectApprove' | 'connectDeny' | 'connectRemove' | 'account' | 'signOutEverywhere' | 'deleteAccount' | 'people' | 'addPerson' | 'removePerson';
+type SiteOnly = 'connectInfo' | 'connectLook' | 'connectApprove' | 'connectDeny' | 'connectRemove' | 'account' | 'signOutEverywhere' | 'deleteAccount' | 'people' | 'addPerson' | 'personLink' | 'removePerson' | 'changePassword' | 'claim' | 'signIn' | 'invite' | 'join';
 export type ServerApi = Omit<typeof serverApi, SiteOnly>;
 
 /** The self-hosted app talks to its server; the claude.ai artifact answers in the page. */

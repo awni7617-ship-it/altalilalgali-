@@ -39,6 +39,10 @@ export const ROBLOX = {
 /** Where "Sign in with Roblox" talks to (only changed by tests, to a stand-in). */
 export const ROBLOX_OAUTH = (env.ROBLOX_OAUTH_URL || 'https://apis.roblox.com/oauth/v1').replace(/\/$/, '');
 export const robloxConfigured = () => !!(ROBLOX.clientId && ROBLOX.clientSecret);
+/** A private site without a Roblox app: people sign in with a name and a password (server/accounts.ts). */
+export const OWN_LOGIN = PRIVATE && !robloxConfigured();
+/** For an owner who forgot their password: set where the site is hosted, it works next to their own. */
+export const OWNER_PASSWORD = env.ZEST_OWNER_PASSWORD || '';
 export const canPublish = () => ROBLOX.scopes.split(/\s+/).includes('universe-places:write');
 
 export const CLAUDE = {

@@ -59,7 +59,8 @@ export interface Site {
   url: string;
   dataDir: string;
   signIn(id: string): Promise<Person>;
-  restart(): Promise<void>;
+  /** Stop and start again, with other settings if you like. */
+  restart(more?: Record<string, string>): Promise<void>;
   stop(): void;
   log(): string;
   /** Accounts that still have files. */
@@ -173,7 +174,8 @@ export async function startSite(env: Record<string, string> = {}): Promise<Site>
       if (back.headers.get('location') !== '/connect') throw new Error(`Sign-in went to ${back.headers.get('location')}`);
       return new Person(url, back.headers.getSetCookie().find((c) => c.startsWith('zest_session='))!.split(';')[0]);
     },
-    async restart() {
+    async restart(more = {}) {
+      env = { ...env, ...more };
       await stop();
       await start();
     },

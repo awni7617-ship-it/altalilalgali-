@@ -99,8 +99,9 @@ download the `.rbxlx` file and open it in Roblox Studio, or publish it straight 
 
 ## Zest as your own website, for free
 
-Put Zest online for yourself and the friends you add, on Cloudflare's free plan, and use it from any phone or computer. No
-server to rent and nothing to keep running at home. You can set it up from a phone.
+Put Zest online for yourself and the friends you invite, on Cloudflare's free plan, and use it from any phone or computer.
+No server to rent, nothing to keep running at home, and no Roblox sign-in: you pick a name and a password. You can set it up
+from a phone.
 **[Step-by-step guide: docs/CLOUDFLARE.md](docs/CLOUDFLARE.md)**
 
 ## Zest as a website for everyone
@@ -306,7 +307,8 @@ on the game you have open in Zest. Keep the link secret. You can make a new one 
 | `CLAUDE_MODEL` | Default model (`sonnet`) |
 | `CLAUDE_BIN` | Full path to `claude` if it isn't on your PATH |
 | `DATA_DIR` | Where projects are stored (default `./data`) |
-| `ZEST_PRIVATE` | On a website, `1` lets in only the owner and the people they add (Settings → People) |
+| `ZEST_PRIVATE` | On a website, `1` lets in only the owner and the people they invite (Settings → People) |
+| `ZEST_OWNER_PASSWORD` | On a private website: a second password for its owner, for when they forgot theirs |
 | `ZEST_KEEP_AWAKE` | `0` lets the computer go to sleep even while Claude is building |
 
 ## Good to know

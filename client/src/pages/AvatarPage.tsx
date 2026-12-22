@@ -148,7 +148,7 @@ export function AvatarPage({ auth, path, navigate }: { auth: AuthStatus; path: s
   const [info, setInfo] = useState<RobloxAvatarInfo | null>(null);
   const [modelState, setModelState] = useState<'none' | 'loading' | 'on' | 'failed'>('none');
   const me = auth.user;
-  const signedInWithRoblox = !__ARTIFACT__ && !!me && !me.local;
+  const signedInWithRoblox = !__ARTIFACT__ && !!me && !me.local && !me.own;
   const fallbackName = me?.displayName || me?.username || 'Player';
   const look = saved ? prefs.look : lookFor(fallbackName);
 
@@ -356,7 +356,7 @@ export function AvatarPage({ auth, path, navigate }: { auth: AuthStatus; path: s
               ) : signedInWithRoblox ? (
                 <>Zest reads your public avatar (body colors, headshot and 3D model) from Roblox. It never sees your password.</>
               ) : (
-                <>Loads any account’s public avatar from Roblox. Sign in with Roblox (see Settings) to have yours load by itself.</>
+                <>Loads any account’s public avatar from Roblox. No password, ever.{me?.own ? '' : ' Sign in with Roblox (see Settings) to have yours load by itself.'}</>
               )}
             </p>
             {prefs.model && (

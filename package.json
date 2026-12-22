@@ -16,7 +16,7 @@
     "build:cloudflare": "npm run build && node scripts/build-cloudflare.mjs",
     "dev:cloudflare": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test:cloudflare": "npm run build:cloudflare && ZEST_TEST_HOST=cloudflare tsx --test tests/site.test.ts tests/private.test.ts"
+    "test:cloudflare": "npm run build:cloudflare && ZEST_TEST_HOST=cloudflare tsx --test tests/site.test.ts tests/private.test.ts tests/accounts.test.ts"
   },
   "engines": {
     "node": ">=20"

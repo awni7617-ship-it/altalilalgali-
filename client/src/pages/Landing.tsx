@@ -1,16 +1,17 @@
-// The website's front page: what Zest is, what you need, and Roblox sign-in. Privacy and terms too:
-// all of it can be read without an account.
+// The website's front page: what Zest is, what you need, and signing in (with Roblox, or on a private
+// site with a name and password). Privacy and terms too: all of it can be read without an account.
 
 import type { ReactNode } from 'react';
-import { CopyLine } from '../components/CopyLine';
+import type { AuthStatus } from '../api';
+import { AccountForm } from '../components/AccountForm';
 import { Brand } from '../components/Logo';
-import { isPrivate, siteContact } from '../lib/site';
+import { isPrivate, ownLogin, siteContact } from '../lib/site';
 import { Glyph } from '../studio/icons';
 
 const signInHref = (next: string | null) => `/auth/roblox${next ? `?next=${encodeURIComponent(next)}` : ''}`;
 
 function SignIn({ next, configured }: { next: string | null; configured: boolean }) {
-  if (!configured) return isPrivate() ? <SetUp /> : <div className="notice warn">Sign-in isn’t switched on yet. Please come back soon.</div>;
+  if (!configured) return <div className="notice warn">Sign-in isn’t switched on yet. Please come back soon.</div>;
   return (
     <a className="roblox-btn land-signin" href={signInHref(next)}>
       <Glyph name="user" size={19} />
@@ -19,32 +20,15 @@ function SignIn({ next, configured }: { next: string | null; configured: boolean
   );
 }
 
-/** A brand-new private site: what its owner still has to fill in. (Nothing here is secret.) */
-function SetUp() {
-  return (
-    <section className="land-setup">
-      <h2>Your site is online. One thing left: Roblox sign-in.</h2>
-      <ol>
-        <li>
-          In your app on <a href="https://create.roblox.com/dashboard/credentials">Roblox’s Creator Dashboard</a>, add this redirect URL:
-          <CopyLine text={`${location.origin}/auth/callback`} />
-        </li>
-        <li>
-          Where your site is hosted, add the app’s two codes as secrets named <code>ROBLOX_CLIENT_ID</code> and <code>ROBLOX_CLIENT_SECRET</code>.
-        </li>
-        <li>Open this page again and sign in.</li>
-      </ol>
-    </section>
-  );
-}
-
-export function Landing({ configured }: { configured: boolean }) {
+export function Landing({ auth }: { auth: AuthStatus }) {
+  const configured = auth.robloxConfigured;
   const q = new URLSearchParams(location.search);
   const error = q.get('error');
   const next = q.get('next');
   const linking = next?.startsWith('/connect');
+  const code = location.pathname === '/join' ? (q.get('code') ?? '') : null;
   return (
-    <div className="land">
+    <div className={`land ${ownLogin() ? 'own' : ''}`}>
       <div className="land-hero">
         <picture className="land-art">
           <source media="(max-width: 820px)" srcSet="/world-phone.webp" />
@@ -70,7 +54,7 @@ export function Landing({ configured }: { configured: boolean }) {
           {linking && !error && <div className="notice ok">Sign in first, then you can link your computer.</div>}
           <h1>Describe a Roblox game. Walk around in it while it’s built.</h1>
           <p>Your own Claude builds the map, the scripts and the menus around you. When you like it, download the place file and open it in Roblox Studio.</p>
-          <SignIn next={next} configured={configured} />
+          {ownLogin() ? <AccountForm fresh={!!auth.fresh} code={code} next={next} signedInAs={auth.user?.displayName} /> : <SignIn next={next} configured={configured} />}
           {configured && (
             <p className="land-fine">
               {isPrivate() && 'This is a private studio: only people its owner has added can come in. '}
@@ -173,8 +157,17 @@ export function Privacy() {
       <h2>What is kept</h2>
       <ul>
         <li>
-          <b>From Roblox, when you sign in:</b> your Roblox user id, username, display name and profile picture. Never your password. If this website offers uploading to Roblox and you allow it,
-          the permission Roblox gives is kept encrypted until you delete your account.
+          {ownLogin() ? (
+            <>
+              <b>Your account:</b> the name you sign in with, and a scrambled (hashed) copy of your password that nobody can read back. If you add your Roblox avatar, your public Roblox username and
+              how you look there.
+            </>
+          ) : (
+            <>
+              <b>From Roblox, when you sign in:</b> your Roblox user id, username, display name and profile picture. Never your password. If this website offers uploading to Roblox and you allow it,
+              the permission Roblox gives is kept encrypted until you delete your account.
+            </>
+          )}
         </li>
         <li>
           <b>What you make:</b> your games, thumbnails, the messages you send and Claude’s answers, your settings, and how much of your Claude limit was used at the last build.
@@ -190,7 +183,7 @@ export function Privacy() {
           <b>Anthropic:</b> your messages and your game go to Claude through your own Claude Code or Claude app, under your own agreement with Anthropic.
         </li>
         <li>
-          <b>Roblox:</b> sign-in, and public avatar pictures and models.
+          <b>Roblox:</b> {ownLogin() ? 'public' : 'sign-in, and public'} avatar pictures and models.
         </li>
         <li>
           <b>Google Fonts:</b> the page’s lettering is loaded from Google, which sees your internet address.
@@ -206,7 +199,7 @@ export function Privacy() {
         <li>Delete your account in Settings → Account. Everything listed above is erased from the website straight away.</li>
       </ul>
       <p>
-        One cookie keeps you signed in, and one lasts a few minutes while you sign in. Questions, or a parent who wants a child’s account removed: contact <Contact />.
+        One cookie keeps you signed in{ownLogin() ? '' : ', and one lasts a few minutes while you sign in'}. Questions, or a parent who wants a child’s account removed: contact <Contact />.
       </p>
     </Doc>
   );

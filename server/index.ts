@@ -9,12 +9,13 @@ import { buildTemplate, TEMPLATES } from '../shared/templates';
 import { normalizeSkillPrefs } from '../shared/skills';
 import { normalizeSpeed } from '../shared/livebuild';
 import { cloneInst, Tx } from '../shared/doc';
-import { authRouter, requireUser, revokeRoblox, type AuthedRequest } from './auth';
+import { checkPassword, hashPassword, inviteLink, okPassword, PASSWORD_RULE } from './accounts';
+import { authRouter, renewSessions, requireUser, revokeRoblox, type AuthedRequest } from './auth';
 import { attachBridge, connectApi, connectRouter, isUserLinked, unlinkAll } from './bridge';
-import { canPublish, CLOUD, DATA_DIR, HOST, IS_PROD, LIMITS, PORT, PRIVATE, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin, SITE } from './config';
+import { canPublish, CLOUD, DATA_DIR, HOST, IS_PROD, LIMITS, OWN_LOGIN, PORT, PRIVATE, PUBLIC_URL, ROOT_DIR, robloxConfigured, sameOrigin, SITE } from './config';
 import { connectPackage } from './connectcli';
 import { allow, perIp, TOO_MANY } from './limits';
-import { addPlayer, isOwner, MAX_PLAYERS, people, removePlayer } from './players';
+import { addPlayer, cleanName, findPlayer, inviteByName, isOwner, MAX_PLAYERS, NAME_RULE, people, removePlayer, updatePlayer, type Player } from './players';
 import { isUserId, RobloxAvatars } from './roblox';
 import { ask, askOnce, claudeStatus, dropUser, EFFORTS, getUsage, isRunning, isUserBusy, MODELS, queueOf, runAccess, saveRuns, stopAll, stopRun, unqueue } from './claude';
 import { publishProject } from './publish';
@@ -435,8 +436,8 @@ api.post('/roblox/avatar', slow('avatar', 12), async (req, res) => {
   try {
     let link;
     if (username) link = await avatars.lookup(username);
-    else if (!user.local && isUserId(user.userId)) link = await avatars.user(user.userId, 'signin');
-    else throw new Error('Type your Roblox username (you signed in without Roblox).');
+    else if (!user.local && !user.own && isUserId(user.userId)) link = await avatars.user(user.userId, 'signin');
+    else throw new Error('Type your Roblox username.');
     res.json(await avatars.avatar(link, req.body?.refresh === true));
   } catch (e) {
     const msg = (e as Error).message;
@@ -491,22 +492,53 @@ if (SITE) {
     const store = storeOf(req);
     const typed = String(req.body?.username ?? '').trim().replace(/^@/, '').toLowerCase();
     if (typed !== store.account()!.username.toLowerCase()) {
-      res.status(400).json({ error: 'Type your Roblox username exactly to delete your account.' });
+      res.status(400).json({ error: `Type ${store.account()!.username} exactly to delete your account.` });
       return;
     }
     dropUser(store);
     unlinkAll(store);
     closeUser(store);
     await revokeRoblox(store);
+    // (The owner stays the owner: a private site never becomes free for the next one to take.)
+    if (OWN_LOGIN) removePlayer(store.account()!.username, true);
     deleteAccount(store);
     res.json({ ok: true });
   });
 
   // A private site: who may use it. Everyone in it sees the list; only the owner changes it.
   if (PRIVATE) {
-    const list = (req: Request) => ({ owner: people().owner, players: people().players.map((p) => ({ ...p, joined: !!p.userId && !!userStore(p.userId)?.account() })), mine: isOwner(storeOf(req).uid), max: MAX_PLAYERS });
+    const view = (p: Player) => ({ username: p.username, displayName: p.displayName, joined: OWN_LOGIN ? !!p.password : !!p.userId && !!userStore(p.userId)?.account() });
+    const list = (req: Request) => ({ owner: people().owner && view(people().owner!), players: people().players.map(view), mine: isOwner(storeOf(req).uid), max: MAX_PLAYERS });
     const owner = (req: Request, res: Response, next: NextFunction) => (isOwner(storeOf(req).uid) ? next() : void res.status(403).json({ error: 'Only the owner can change who uses this Zest.' }));
     api.get('/people', (req, res) => void res.json(list(req)));
+    if (OWN_LOGIN) {
+      api.post('/account/password', slow('password', 6), (req, res) => {
+        const store = storeOf(req);
+        const me = findPlayer(store.account()!.username);
+        if (!checkPassword(me, req.body?.old)) return void res.status(400).json({ error: 'That isn’t your password now. Check it and try again.' });
+        if (!okPassword(req.body?.password)) return void res.status(400).json({ error: PASSWORD_RULE });
+        updatePlayer(store.uid, { password: hashPassword(req.body.password), invite: undefined });
+        renewSessions(res, store);
+        closeUser(store);
+        res.json({ ok: true });
+      });
+      // Someone new, or a new link for someone who lost theirs or forgot their password.
+      api.post('/people/:username/link', owner, slow('people', 20), (req, res) => {
+        const them = people().players.find((p) => p === findPlayer(String(req.params.username)));
+        if (!them) return void res.status(404).json({ error: 'They aren’t on the list any more.' });
+        res.json({ ...list(req), link: inviteLink(them) });
+      });
+      api.post('/people', owner, slow('people', 20), (req, res) => {
+        const name = cleanName(req.body?.username);
+        if (!name) return void res.status(400).json({ error: NAME_RULE });
+        try {
+          const link = inviteLink(inviteByName(name));
+          res.json({ ...list(req), link });
+        } catch (e) {
+          res.status(400).json({ error: (e as Error).message });
+        }
+      });
+    }
     api.post('/people', owner, slow('people', 20), async (req, res) => {
       const username = String(req.body?.username ?? '').trim().replace(/^@/, '');
       if (!/^\w{3,20}$/.test(username)) return void res.status(400).json({ error: 'Type their Roblox username: 3 to 20 letters, numbers or underscores.' });
@@ -588,7 +620,8 @@ function hello() {
   const local = `http://localhost:${PORT}`;
   if (SITE) {
     console.log(`\n  🍋 Zest website running at ${PUBLIC_URL}`);
-    if (!robloxConfigured()) console.log('     ! Nobody can sign in yet: set ROBLOX_CLIENT_ID and ROBLOX_CLIENT_SECRET (see docs/WEBSITE.md).');
+    if (OWN_LOGIN) console.log(`     Private, with its own accounts. ${people().owner ? '' : 'The first person to open it becomes the owner.'}`);
+    else if (!robloxConfigured()) console.log('     ! Nobody can sign in yet: set ROBLOX_CLIENT_ID and ROBLOX_CLIENT_SECRET (see docs/WEBSITE.md).');
     else console.log(`     Roblox redirect URL: ${PUBLIC_URL}/auth/callback`);
     if (!https) console.log('     ! PUBLIC_URL is not https. Fine for trying it here, not for real visitors.');
     if (!process.env.ZEST_CONTACT) console.log('     ! Set ZEST_CONTACT (an email or link) so the privacy page says how to reach you.');

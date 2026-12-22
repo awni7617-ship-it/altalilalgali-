@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api, type AuthStatus } from './api';
 import { Login } from './pages/Login';
-import { isSite, setSite } from './lib/site';
+import { isSite, ownLogin, setSite } from './lib/site';
 import { Dashboard } from './pages/Dashboard';
 import { DialogHost } from './components/Dialogs';
 import { currentPath, go, ROUTE_EVENT } from './route';
@@ -93,7 +93,7 @@ function Routes() {
 
   useEffect(() => {
     if (!auth) return;
-    const open = isSite() && (path === '/' || path === '/privacy' || path === '/terms');
+    const open = isSite() && (path === '/' || path === '/join' || path === '/privacy' || path === '/terms');
     if (!auth.user && path !== '/login' && !open) navigate(isSite() ? `/login?next=${encodeURIComponent(path + location.search)}` : '/login');
     if (auth.user && path === '/login') navigate('/');
   }, [auth, path, navigate]);
@@ -106,7 +106,7 @@ function Routes() {
     );
   if (!auth) return <div className="boot"><div className="spinner" /></div>;
   if (!__ARTIFACT__ && isSite()) {
-    const page = path === '/privacy' ? <Privacy /> : path === '/terms' ? <Terms /> : !auth.user ? <Landing configured={auth.robloxConfigured} /> : null;
+    const page = path === '/privacy' ? <Privacy /> : path === '/terms' ? <Terms /> : !auth.user || (path === '/join' && ownLogin()) ? <Landing auth={auth} /> : null;
     if (page) return <Suspense fallback={<Loading />}>{page}</Suspense>;
   }
   if (!auth.user) return <Login auth={auth} onLocal={refresh} />;

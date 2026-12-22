@@ -3,7 +3,7 @@ import type { ProjectMeta } from '@shared/types';
 import { api, timeAgo, type AuthStatus, type ClaudeStatus } from '../api';
 import { AppHeader } from '../components/AppHeader';
 import { ConnectHint } from '../components/ConnectHint';
-import { buildsInApp, isSite } from '../lib/site';
+import { buildsInApp, isSite, ownLogin } from '../lib/site';
 import { ConnectorDialog } from '../components/Modal';
 import { askConfirm, askText } from '../components/Dialogs';
 import { fileBase, saveTextFile } from '../lib/files';
@@ -50,6 +50,8 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
   const avatar = useAvatar((s) => s.prefs);
   const avatarLoaded = useAvatar((s) => s.loaded);
   const avatarBusy = useAvatar((s) => !!s.busy);
+  /** Signed in with Roblox: the avatar should have come along by itself. */
+  const fromRoblox = isSite() && !ownLogin();
   const [linkHidden, setLinkHidden] = useState(() => ls.get('zest.linkHidden') === '1');
   useEffect(() => void loadAvatar(), []);
   const [prompt, setPromptState] = useState(() => getDraft('dash'));
@@ -265,11 +267,11 @@ export function Dashboard({ auth, path, navigate }: { auth: AuthStatus; path: st
           <section className="link-card">
             <YouPic size={46} fallback={auth.user?.displayName ?? ''} />
             <div className="link-card-text">
-              <b>{isSite() ? 'Your Roblox avatar didn’t load' : 'Link your Roblox account'}</b>
-              <span className="muted">{isSite() ? 'You can try again, or pick your own look, on the Avatar page.' : __ARTIFACT__ ? 'Your Roblox name over your head, and Claude can match your avatar from a screenshot.' : 'Play your games as your own Roblox avatar, with your name over your head.'}</span>
+              <b>{fromRoblox ? 'Your Roblox avatar didn’t load' : 'Play as your Roblox avatar'}</b>
+              <span className="muted">{fromRoblox ? 'You can try again, or pick your own look, on the Avatar page.' : __ARTIFACT__ ? 'Your Roblox name over your head, and Claude can match your avatar from a screenshot.' : 'Type your Roblox username and your avatar walks around in your games. No password needed.'}</span>
             </div>
             <button className="btn primary" onClick={() => navigate('/avatar')}>
-              {isSite() ? 'Avatar' : 'Link account'}
+              {fromRoblox ? 'Avatar' : __ARTIFACT__ ? 'Link account' : 'Get my avatar'}
             </button>
             <button
               className="icon-btn"
