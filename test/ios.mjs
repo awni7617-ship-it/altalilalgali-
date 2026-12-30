@@ -1,0 +1,8 @@
+// iPhone Safari must be told to install first; the installed app must not. Also checks narrow and desktop widths.
+import { createRequire } from 'module'; import { spawn } from 'child_process';
+const { chromium, devices } = createRequire('/opt/node22/lib/node_modules/')('playwright'), shots = process.argv[2];
+const srv = spawn('node', ['build.mjs', '--serve'], { env: { ...process.env, PORT: 8790, OUT: 'dist-ios' }, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => srv.stdout.on('data', d => String(d).includes('8790') && r()));
+const br = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const one = async (name, opt, standalone) => { const cx = await br.newContext({ ...opt, serviceWorkers: 'block' }); if (standalone) await cx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { get: () => true })); const p = await cx.newPage(); p.on('pageerror', e => console.log(name, 'ERR', e.message)); await p.goto('http://localhost:8790/'); await p.waitForSelector('#sheet h2'); await p.waitForTimeout(2500); console.log(name, '|', await p.textContent('#sheet h2'), '| sideways scroll:', await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)); await p.screenshot({ path: `${shots}/${name}.png` }); await cx.close(); };
+const { defaultBrowserType, ...ip } = devices['iPhone 15'];
+await Promise.all([one('ios-safari', ip), one('ios-installed', ip, true), one('small', { viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true }), one('desktop', { viewport: { width: 1200, height: 800 } })]); await br.close(); srv.kill(); process.exit(0);

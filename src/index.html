@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>No Bars</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="description" content="A world map, search and turn-by-turn directions that keep working with no signal.">
+<meta name="theme-color" content="#0a5a43">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="No Bars">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/maplibre-gl.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="map" aria-label="Map"></div>
+<div id="frame" hidden><i></i></div>
+
+<header id="top">
+  <button id="open-search" type="button"><span data-i="search"></span><span id="search-label">Search places, streets, cities</span></button>
+</header>
+
+<section id="sign" hidden aria-live="polite"></section>
+
+<div id="tools">
+  <button id="north" type="button" aria-label="Point north" hidden><span data-i="navigation"></span></button>
+  <button id="locate" type="button" aria-label="Show where I am"><span data-i="locate-fixed"></span></button>
+</div>
+
+<footer id="dock">
+  <button id="cover" type="button"><b></b><span><strong id="cover-title"></strong><small id="cover-sub"></small></span></button>
+  <button id="cover-act" type="button"></button>
+  <button id="sos" type="button"><span data-i="life-buoy"></span>Stranded</button>
+</footer>
+
+<section id="sheet" hidden role="dialog" aria-modal="false"></section>
+<section id="search" hidden role="dialog" aria-label="Search">
+  <form id="search-form" role="search"><button type="button" id="search-close" aria-label="Close search"><span data-i="arrow-left"></span></button>
+    <input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Search places, streets, cities" aria-label="Search"></form>
+  <div id="results"></div>
+</section>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
