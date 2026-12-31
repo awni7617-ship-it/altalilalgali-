@@ -280,7 +280,7 @@ async function offlineSheet() {
     h('div.set', null, h('label', null, 'Names'), seg([['en', 'English'], ['local', 'Local'], ['both', 'Both']], set.names, v => { set.names = v; saveSet(); restyle(); })),
     h('div.set', null, h('label', null, 'Distance'), seg([['metric', 'km'], ['imperial', 'miles']], set.units, v => { set.units = v; saveSet(); })),
     h('div.set', null, h('label', null, 'Colours'), seg([['auto', 'Auto'], ['day', 'Day'], ['night', 'Night']], set.theme, v => { set.theme = v; saveSet(); restyle(); })),
-    toggle('Live streets when online', 'Shows places you have not saved. Uses mobile data', set.live !== false, on => { set.live = on; saveSet(); liveTiles(); reloadTiles(); cover(); }),
+    toggle('Live streets when online', 'Shows and searches what you have not saved. Uses mobile data: the map squares you look at or search around come from Overture Maps', set.live !== false, on => { set.live = on; saveSet(); liveTiles(); reloadTiles(); cover(); }),
     problems.length > 0 && h('div.acts', null, btn('.bare', 'share', `Share error report (${problems.length})`, shareProblems), btn('.bare', null, 'Clear', () => { problems = []; S.put('meta', 'log', []); offlineSheet(); })),
     h('p', { style: { fontSize: '14px', marginTop: '20px' } }, 'Version __APPV__. Map data © OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Esri, Foursquare, Meta, OpenAddresses, ESA WorldCover and Natural Earth. Live traffic and opening hours need a connection and are not included.'));
 }
@@ -313,7 +313,7 @@ const townish = r => r.kind === 'city' || r.kind === 'hood', headOf = r => { con
 const sides = () => side === 'map' || (myPlace() && map.getZoom() >= 8.5 && dist(myPlace(), centre()) > 3e4) ? seg([['me', 'Near me', 'locate-fixed'], ['map', `Near ${town || 'the map'}`, 'map']], side, v => { side = v; found ? find() : blank(); }) : null;
 const looking = t => h('p.looking', { role: 'status' }, t), working = on => $('#results').setAttribute('aria-busy', on); // working: more may still come, so VoiceOver waits with reading
 // Without a position nothing can be close to you: say so, and offer to use it
-const locateRow = () => side === 'map' || me.at ? null : me.watch !== null ? (me.slow ? h('p.note', null, `Still looking for your position${me.last ? '' : `, so this is around ${town || 'the middle of the map'} for now`}. Near a window or outside is fastest.`) : looking('Finding you')) : row(me.off ? 'locate-off' : 'locate-fixed', 'var(--flare)', 'Show what is closest to you', me.off ? (iOS ? 'Location is off. Turn it on in Settings, Privacy & Security, Location Services, Safari Websites, then tap here' : 'Location is blocked for this site. Allow it in your browser, then tap here') : 'Uses your position, which stays on this phone', '', () => { startGPS(); draw(); });
+const locateRow = () => side === 'map' || me.at ? null : me.watch !== null ? (me.slow ? h('p.note', null, `Still looking for your position${me.last ? '' : `, so this is around ${town || 'the middle of the map'} for now`}. Near a window or outside is fastest.`) : looking('Finding you')) : row(me.off ? 'locate-off' : 'locate-fixed', 'var(--flare)', 'Show what is closest to you', me.off ? (iOS ? 'Location is off. Turn it on in Settings, Privacy & Security, Location Services, Safari Websites, then tap here' : 'Location is blocked for this site. Allow it in your browser, then tap here') : 'Uses your position. The exact spot stays on this phone', '', () => { startGPS(); draw(); });
 function openSearch(pick, how) {
   onPick = typeof pick === 'function' ? pick : null; saving = how === 'area'; naming = how === 'name'; side = 'me'; cat = found = null; deeper = 0; town = ''; finds++; $('#q').placeholder = saving ? 'City, district or airport' : how === 'go' ? 'City, town or street' : 'Search places, streets, cities'; $('#search').hidden = false; $('#toast').hidden = true; $('#q').value = '';
   if (!saving) { if (!me.off) startGPS(); if (map.getZoom() >= 8.5) ask('where', { at: centre() }).then(t => { town = title(t); if (!$('#search').hidden) draw(); }).catch(() => {}); } blank(); $('#q').focus(); }
@@ -566,8 +566,10 @@ $('#sos').onclick = strandedSheet; $('#add').onclick = saveSheet;
 
 // ------------------------------------------------------------------ start
 await checkWorld(); cover();
-if (SW) { const had = !!SW.controller; storeApp(); SW.addEventListener('controllerchange', async () => { if (!had && await fetch('/').then(async r => (await r.text()).includes('data-build="__BUILD__"'), () => true)) return; // a first visit: what was stored is what is running
-    if (!nav && !areas.active && performance.now() < 30000 && $('#search').hidden && !document.body.classList.contains('framing')) location.reload(); else toast('No Bars was updated.', 9000, ['Restart', () => location.reload()]); }); }
+if (SW) { // A newer version may take over at any time, also while this page was still starting: then turn into it. After a first visit what was stored is usually what is running
+  const turn = async () => { if (await fetch('/').then(async r => (await r.text()).includes('data-build="__BUILD__"'), () => true)) return;
+    if (!nav && !areas.active && performance.now() < 30000 && $('#search').hidden && !document.body.classList.contains('framing')) location.reload(); else toast('No Bars was updated.', 9000, ['Restart', () => location.reload()]); };
+  SW.addEventListener('controllerchange', turn); if (SW.controller) turn(); storeApp(); }
 if (!(await S.get('meta', 'seen').catch(() => 0)) || (iOS && !installed)) welcome();
 if (!worldOK && navigator.onLine) getWorld().catch(worldFail); else getLights();
 if (navigator.onLine) areas.check().then(r => { const old = areas.list.filter(a => a.ready && a.release !== r); if (old.length) toast(`A newer map is out (${relDate(r)}). Update in My maps.`, 5000); }).catch(() => {});
