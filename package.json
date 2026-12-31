@@ -1,13 +1,15 @@
 {
   "name": "nobars",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "No Bars: a world map, search and turn-by-turn directions that keep working with no signal.",
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --serve",
-    "test": "node test/app.mjs .shots && node test/ios.mjs .shots && node test/areas.mjs",
-    "deploy": "wrangler deploy"
+    "test": "node test/search.mjs && node test/app.mjs .shots && node test/ios.mjs .shots && node test/areas.mjs && node test/trouble.mjs",
+    "deploy": "wrangler deploy",
+    "test:webkit": "node test/webkit.mjs .shots/webkit"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",
@@ -17,7 +19,7 @@
   },
   "devDependencies": {
     "@fontsource/barlow": "^6.0.2",
-    "@fontsource/barlow-semi-condensed": "^6.0.2",
+    "@fontsource/chakra-petch": "^6.0.2",
     "esbuild": "^0.28.2",
     "geojson-vt": "^5.0.4",
     "lucide-static": "^1.97.0",

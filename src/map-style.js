@@ -1,12 +1,12 @@
 // The map's look, by day and by night.
-const DAY = { sea: '#a9d3e4', land: '#f4f4ee', saved: '#f7f7f3', ice: '#ffffff', urban: '#e6e4dc', border: '#8a7f97', region: '#b9b3bf',
-  park: '#cbe6bd', wood: '#bfdeb1', farm: '#e6edd2', scrub: '#dbe6c5', wet: '#cfe3d8', sand: '#f3e7c4', rock: '#e4e0d8', homes: '#efeee8', busy: '#f1e9e6', works: '#e7e5ea', army: '#e8dfd8', health: '#f8dcdb', school: '#f1e8cf', grave: '#d5e0cb', pitch: '#b5ddb0', air: '#e3e4ea', runway: '#cfd1da', square: '#ecebf0',
-  building: '#dfdbd1', edge: '#cdc7ba', r1: '#f0a03c', r2: '#f6bb5c', r3: '#fbdb88', r4: '#fdeeb9', r5: '#ffffff', case: '#c9c3b4', caseBig: '#d98e2f', path: '#a88f6d', rail: '#9a9a9a', ferry: '#5e97b5',
-  ink: '#1d2b27', soft: '#53615c', halo: '#ffffffdd', waterInk: '#2d6f8f', greenInk: '#2f6b3a', wroad: '#e2a64f', wroad2: '#cfc8b8' };
-const NIGHT = { sea: '#0d2f40', land: '#18211f', saved: '#1b2523', ice: '#33403f', urban: '#232d2b', border: '#8d84a0', region: '#4b4a58',
-  park: '#1f3a2a', wood: '#1c3627', farm: '#202b23', scrub: '#212e25', wet: '#1b332f', sand: '#33301f', rock: '#262b2a', homes: '#1f2927', busy: '#29292b', works: '#222831', army: '#2a2724', health: '#3a2527', school: '#2e2b20', grave: '#22302a', pitch: '#24442f', air: '#222a33', runway: '#39424e', square: '#28303a',
-  building: '#2a3533', edge: '#374441', r1: '#b8742a', r2: '#94642f', r3: '#6f5a35', r4: '#4f4d3d', r5: '#3d4a48', case: '#111917', caseBig: '#111917', path: '#6c6350', rail: '#56605f', ferry: '#3f7590',
-  ink: '#eaf0ec', soft: '#a9b7b1', halo: '#101816dd', waterInk: '#7fb9d3', greenInk: '#8cc295', wroad: '#8f6530', wroad2: '#3b4442' };
+const DAY = { sea: '#a9c9f2', land: '#eef2f9', saved: '#f5f8fd', ice: '#ffffff', urban: '#dde4f1', border: '#7c86a8', region: '#aab4cc',
+  park: '#c5e6cd', wood: '#b6ddc3', farm: '#e2ecda', scrub: '#d5e6d3', wet: '#c8e0e2', sand: '#f0e6cc', rock: '#dfe3ea', homes: '#ecf0f8', busy: '#f0e9f0', works: '#e2e6f2', army: '#e6e0e0', health: '#fadbe0', school: '#f1ead2', grave: '#d3e0d4', pitch: '#abdcb8', air: '#dfe5f2', runway: '#c5cee2', square: '#e6ebf6',
+  building: '#d3dcec', edge: '#bcc8de', r1: '#ff9d3d', r2: '#ffb865', r3: '#ffd998', r4: '#ffecc6', r5: '#ffffff', case: '#b9c5dc', caseBig: '#d97a1c', path: '#93a0bd', rail: '#8f9ab3', ferry: '#4a7fd0',
+  ink: '#101a33', soft: '#46536f', halo: '#ffffffe0', waterInk: '#2456a8', greenInk: '#246b42', wroad: '#f0a44f', wroad2: '#c0cadf', tall: '#c3cfe6', sky: '#8fb8f0', haze: '#dfeafc' };
+const NIGHT = { sea: '#050a1a', land: '#101b34', saved: '#13203d', ice: '#2c3d63', urban: '#1b2745', border: '#7d8fc4', region: '#36456f',
+  park: '#10332f', wood: '#0f2e2b', farm: '#152842', scrub: '#142a39', wet: '#10303f', sand: '#2b2b3d', rock: '#1c2742', homes: '#15233f', busy: '#1d2445', works: '#1b2a4c', army: '#25263c', health: '#3a2140', school: '#272a3f', grave: '#16303a', pitch: '#14443c', air: '#1a2a4e', runway: '#33477a', square: '#1d2d52',
+  building: '#1f305a', edge: '#35508c', r1: '#ff9340', r2: '#d67f45', r3: '#8a7bb0', r4: '#5a70ad', r5: '#38508a', case: '#091022', caseBig: '#091022', path: '#5b6ea3', rail: '#4d5f8f', ferry: '#3f77c4',
+  ink: '#e9f0ff', soft: '#a9b9dd', halo: '#070d1ee6', waterInk: '#74b8ff', greenInk: '#76d6a4', wroad: '#b8763f', wroad2: '#33436e', tall: '#274079', sky: '#0b1a3f', haze: '#274b9c' };
 
 export function mapStyle(night, names) {
   const C = night ? NIGHT : DAY, F = ['NB Medium'], FB = ['NB Bold'];
@@ -25,6 +25,7 @@ export function mapStyle(night, names) {
   // --- the whole world, always there
   L.push({ id: 'sea', type: 'background', paint: { 'background-color': C.sea } });
   fill('w-land', 'world', 'land', C.land); fill('w-ice', 'world', 'ice', C.ice); fill('w-urban', 'world', 'urban', C.urban, { maxzoom: 11.5, paint: { 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 8.5, 1, 11, 0] } });
+  if (night) L.push({ id: 'lights', type: 'circle', source: 'lights', maxzoom: 9, paint: { 'circle-color': ['interpolate', ['linear'], ['get', 'p'], 4.6, '#ff9d4f', 6, '#ffd08a', 7.2, '#fff1d6'], 'circle-blur': 1, 'circle-radius': ['interpolate', ['exponential', 1.5], ['zoom'], 0, ['interpolate', ['linear'], ['get', 'p'], 4.6, .7, 7.3, 4], 6, ['interpolate', ['linear'], ['get', 'p'], 4.6, 4, 7.3, 34]], 'circle-opacity': ['interpolate', ['linear'], ['zoom'], 0, .85, 5, .6, 8.8, 0], 'circle-pitch-alignment': 'map' } });
   fill('w-lake', 'world', 'lake', C.sea); line('w-river', 'world', 'river', { 'line-color': C.sea, 'line-width': zi(3, ['*', .12, ['get', 'r']], 10, ['*', .55, ['get', 'r']]) });
   line('w-rail', 'world', 'rail', { 'line-color': C.rail, 'line-width': .7, 'line-opacity': .5 }, { minzoom: 6 });
   line('w-road', 'world', 'road', { 'line-color': ['match', ['get', 'c'], 1, C.wroad, C.wroad2], 'line-width': zi(3, ['match', ['get', 'c'], 1, .5, .3], 7, ['match', ['get', 'c'], 1, 1.7, 2, 1, .7], 12, ['match', ['get', 'c'], 1, 4, 2, 2.6, 1.8]) }, { minzoom: 3.5 });
@@ -41,7 +42,7 @@ export function mapStyle(night, names) {
   fill('b-bg', 'b', 'bg', C.saved, z13); fill('b-cover', 'b', 'cover', kc(C.saved), { ...z13, paint: { 'fill-opacity': .55 } }); fill('b-use', 'b', 'use', kc(C.saved), z13);
   line('b-stream', 'b', 'stream', { 'line-color': C.sea, 'line-width': zi(13, ['match', ['get', 'r'], 1, 2, .7], 18, ['match', ['get', 'r'], 1, 9, 3]) }, z13);
   fill('b-water', 'b', 'water', C.sea, z13); line('b-runway', 'b', 'runway', { 'line-color': C.runway, 'line-width': zi(12, 2, 17, 40) }, z13);
-  fill('h-building', 'h', 'building', C.building, { minzoom: 14, paint: { 'fill-antialias': true, 'fill-outline-color': C.edge, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 14.6, 1] } });
+  fill('h-building', 'h', 'building', C.building, { minzoom: 14, filter: ['!=', ['get', 'k'], 2], paint: { 'fill-antialias': true, 'fill-outline-color': C.edge, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 14.6, 1] } });
   line('r-ferry', 'r', 'ferry', { 'line-color': C.ferry, 'line-width': 1.4, 'line-dasharray': [4, 3] }, z13);
   line('r-path', 'r', 'road', { 'line-color': C.path, 'line-width': zi(14, .7, 18, 3), 'line-dasharray': [2, 1.4] }, { minzoom: 14.5, filter: ['>=', ['get', 'c'], 10], layout: { 'line-cap': 'butt' } });
   const tun = ['match', ['get', 't'], 1, .45, 1], big = zi(13, w(5.6, 4.4, 3.2, 1.5), 15, w(9, 8, 6.6, 4.2), 18, w(34, 30, 25, 18)), small = zi(13, w(4.2, 3.1, 2, .9), 15, w(7.2, 6.2, 5, 3), 18, w(30, 26, 22, 15));
@@ -52,6 +53,8 @@ export function mapStyle(night, names) {
   line('w-border2', 'world', 'border', { 'line-color': C.region, 'line-width': .9, 'line-dasharray': [3, 2] }, { filter: ['==', ['get', 'l'], 2], minzoom: 3 });
   line('w-border', 'world', 'border', { 'line-color': C.border, 'line-width': zi(1, .6, 10, 2.2) }, { filter: ['==', ['get', 'l'], 0] });
   line('w-border1', 'world', 'border', { 'line-color': C.border, 'line-width': 1, 'line-dasharray': [2, 2] }, { filter: ['==', ['get', 'l'], 1] });
+  const tall = ['coalesce', ['get', 'h'], 6];
+  L.push({ id: 'h-3d', type: 'fill-extrusion', source: 'h', 'source-layer': 'building', minzoom: 14.5, filter: ['!=', ['get', 'k'], 1], paint: { 'fill-extrusion-color': ['interpolate', ['linear'], tall, 0, night ? '#1a2a52' : C.building, 40, C.tall, 200, night ? '#4069bd' : '#9db4e0'], 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14.5, 0, 15.3, tall], 'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 14.5, 0, 15.3, ['coalesce', ['get', 'b'], 0]], 'fill-extrusion-opacity': night ? .82 : .85, 'fill-extrusion-vertical-gradient': true } });
   // overlays are inserted before 'labels'
   L.push({ id: 'labels', type: 'background', paint: { 'background-opacity': 0 } });
 
@@ -69,5 +72,7 @@ export function mapStyle(night, names) {
   text('w-region', 'world', 'region', { 'text-field': nm, 'text-size': 12, 'text-max-width': 7 }, { 'text-color': C.soft, 'text-opacity': .8 }, { minzoom: 5, maxzoom: 8 });
   text('w-country', 'world', 'country', { 'text-field': nm, 'text-font': FB, 'text-size': zi(1, 10.5, 5, 17), 'text-max-width': 7, 'symbol-sort-key': ['-', 0, ['get', 'pop']] }, { 'text-color': C.soft }, { maxzoom: 7 });
 
-  return { version: 8, sources: { world: src('v', 0, 6), n10: src('n', 10, 10), n12: src('n', 12, 12), b: src('b', 13, 13), r: src('r', 13, 14), h: src('h', 14, 14), p: src('p', 14, 14) }, layers: L };
+  return { version: 8, projection: { type: 'globe' }, light: { anchor: 'viewport', color: night ? '#b9ccff' : '#ffffff', intensity: night ? .22 : .3, position: [1.2, 200, 35] },
+    sky: { 'sky-color': C.sky, 'horizon-color': C.haze, 'fog-color': C.haze, 'fog-ground-blend': .75, 'horizon-fog-blend': .6, 'sky-horizon-blend': .8, 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, .8, 8, 0] },
+    sources: { lights: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }, world: src('v', 0, 6), n10: src('n', 10, 10), n12: src('n', 12, 12), b: src('b', 13, 13), r: src('r', 13, 14), h: src('h', 14, 14), p: src('p', 14, 14) }, layers: L };
 }

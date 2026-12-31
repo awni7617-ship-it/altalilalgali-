@@ -5,7 +5,7 @@
 <title>No Bars</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="description" content="A world map, search and turn-by-turn directions that keep working with no signal.">
-<meta name="theme-color" content="#0a5a43">
+<meta name="theme-color" content="#070b16">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="No Bars">
@@ -19,7 +19,7 @@
 </head>
 <body>
 <div id="map" aria-label="Map"></div>
-<div id="frame" hidden><i></i></div>
+<div id="frame" hidden><i><b></b><b></b><b></b><b></b></i></div>
 
 <header id="top">
   <button id="open-search" type="button"><span data-i="search"></span><span id="search-label">Search places, streets, cities</span></button>
@@ -29,6 +29,7 @@
 
 <div id="tools">
   <button id="north" type="button" aria-label="Point north" hidden><span data-i="navigation"></span></button>
+  <button id="three" type="button" aria-label="3D buildings" aria-pressed="true">3D</button>
   <button id="locate" type="button" aria-label="Show where I am"><span data-i="locate-fixed"></span></button>
 </div>
 

@@ -1,5 +1,5 @@
 // Builds the world overview that ships with the app: public/world/map.bin
-// (vector tiles z0-6) and public/world/places.bin (search index).
+// (vector tiles z0-6). The search index comes from build-places.mjs.
 // Usage: node tools/build-world.mjs <dir with ne_*.json and places.json>
 import fs from 'fs'; import zlib from 'zlib';
 import GeoJSONVT from "geojson-vt";
@@ -62,14 +62,4 @@ const head = Buffer.from(new Uint32Array([0x4e424d31, index.length / 5, ...index
 fs.mkdirSync('public/world', { recursive: true });
 fs.writeFileSync('public/world/map.bin', Buffer.concat([head, ...blobs]));
 
-// search index: section headers then one place per line, biggest first
-const regionIdx = new Map(P.regions.map((r, i) => [r[0], i]));
-const clean = s => (s || '').replace(/[\t\n]/g, ' ');
-const lines = [
-  P.release,
-  P.countries.map(c => [c[0], clean(c[2] || c[1]), c[6] || 'right', c[3].toFixed(3), c[4].toFixed(3), clean(c[1])].join('|')).join('\t'),
-  P.regions.map(r => clean(r[2] || r[1])).join('\t'),
-  ...P.places.map(p => [clean(p[0]), p[1] && p[1] !== p[0] ? clean(p[1]) : '', p[2], regionIdx.get(p[3]) ?? '', p[4], p[5], p[6] || ''].join('\t')),
-];
-fs.writeFileSync('public/world/places.bin', zlib.gzipSync(lines.join('\n'), { level: 9 }));
-console.log('tiles', blobs.length, (off / 1e6).toFixed(1) + 'MB', stats, 'places', (fs.statSync('public/world/places.bin').size / 1e6).toFixed(1) + 'MB');
+console.log('tiles', blobs.length, (off / 1e6).toFixed(1) + 'MB', stats);

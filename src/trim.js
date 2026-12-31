@@ -176,10 +176,15 @@ export function trimRoads(raw, ty) {
 }
 
 // ----------------------------------------------------------------- buildings
+// Buildings of the same height share one feature. h: height in metres, b: where a part starts,
+// k: 1 = drawn flat only (its parts stand in for it in 3D), 2 = part, drawn in 3D only.
 export function trimBuildings(raw) {
-  const l = open(raw).building, m = { type: 3, geom: [], tags: {} };
-  for (let i = 0; l && i < l.length; i++) { const f = l.feature(i); if (f.type === 3 && !f.properties.is_underground) m.geom.push(...flat(f)); }
-  return m.geom.length ? encodeTile({ building: [m] }) : null;
+  const L = open(raw), l = L.building, q = L.building_part, by = new Map(), whole = new Set(); const num = v => +v > 0 ? +v : 0, step = v => v < 100 ? Math.round(v / 3) * 3 : Math.round(v / 10) * 10;
+  const put = (f, h, b, k) => { const id = h + '/' + b + '/' + k; let m = by.get(id); if (!m) by.set(id, m = { type: 3, geom: [], tags: { ...(h && { h }), ...(b && { b }), ...(k && { k }) } }); m.geom.push(...flat(f)); };
+  const tall = p => step(num(p.height) || num(p.num_floors) * 3.3);
+  for (let i = 0; q && i < q.length; i++) { const f = q.feature(i), p = f.properties; if (f.type !== 3 || p.is_underground) continue; const h = tall(p), b = step(num(p.min_height)); if (h <= b) continue; whole.add(p.building_id); put(f, h, b, 2); }
+  for (let i = 0; l && i < l.length; i++) { const f = l.feature(i), p = f.properties; if (f.type === 3 && !p.is_underground) put(f, tall(p), 0, whole.has(p.id) ? 1 : 0); }
+  return by.size ? encodeTile({ building: [...by.values()] }) : null;
 }
 
 // -------------------------------------------------------------------- places

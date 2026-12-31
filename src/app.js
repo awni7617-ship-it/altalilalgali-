@@ -16,12 +16,15 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat().filter(k => k != null && k !== false)); return e;
 }
 document.querySelectorAll('[data-i]').forEach(e => e.append(icon(e.dataset.i)));
-let toastT; const toast = (m, ms = 3200) => { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms); };
+// anything that goes wrong is noted on the phone, so it can be shared from Settings
+let problems = (await S.get('meta', 'log').catch(() => null)) || []; const noteProblem = (w, e) => { const m = `${w}: ${e?.message || e}`.slice(0, 300); if (/AbortError|aborted/i.test(m)) return; const l = problems[problems.length - 1]; if (l?.m === m) { l.n++; l.t = Date.now(); } else problems.push({ t: Date.now(), m, n: 1 }); problems = problems.slice(-40); S.put('meta', 'log', problems).catch(() => {}); };
+addEventListener('error', e => noteProblem('page', e.error || e.message)); addEventListener('unhandledrejection', e => noteProblem('page', e.reason));
+let toastT; const toast = (m, ms = 3200, act) => { const t = $('#toast'); t.replaceChildren(m, ...(act ? [h('button.link', { onclick: () => { t.hidden = true; act[1](); } }, act[0])] : [])); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms); };
 
 const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const region = (navigator.language.split('-')[1] || '').toUpperCase();
-const set = Object.assign({ names: /^en/i.test(navigator.language) ? 'en' : 'local', units: ['US', 'GB', 'LR', 'MM'].includes(region) ? 'imperial' : 'metric', theme: 'auto', voice: true, mode: 'drive' }, await S.get('meta', 'settings').catch(() => null));
+const set = Object.assign({ names: /^en/i.test(navigator.language) ? 'en' : 'local', units: ['US', 'GB', 'LR', 'MM'].includes(region) ? 'imperial' : 'metric', theme: 'night', voice: true, mode: 'drive', three: true, v: 2 }, await S.get('meta', 'settings').then(o => o && (o.v ? o : { ...o, theme: o.theme === 'auto' ? 'night' : o.theme, v: 2 })).catch(() => null));
 const saveSet = () => S.put('meta', 'settings', { ...set });
 const fmtDist = m => fd(m, set.units === 'imperial');
 const title = r => (set.names === 'en' && r.en) || r.name;
@@ -30,11 +33,12 @@ const mq = matchMedia('(prefers-color-scheme: dark)'); const isNight = () => set
 const applyTheme = () => root.classList.toggle('night', isNight()); applyTheme();
 
 // ---------------------------------------------------------------- workers
-function rpc(url) { const w = new Worker(url, { type: 'module' }), m = new Map(); let n = 0; w.onmessage = ({ data: d }) => { const p = m.get(d.id); if (!p) return; if (d.part) return p.part?.(d.r); m.delete(d.id); d.ok ? p.ok(d.r) : p.no(new Error(d.error)); }; return (type, args, part) => new Promise((ok, no) => { m.set(++n, { ok, no, part }); w.postMessage({ type, ...args, id: n }); }); }
+function rpc(url) { const w = new Worker(url, { type: 'module' }), m = new Map(); let n = 0; w.onmessage = ({ data: d }) => { const p = m.get(d.id); if (!p) return; if (d.part) return p.part?.(d.r); m.delete(d.id); if (!d.ok) noteProblem('search', d.error); d.ok ? p.ok(d.r) : p.no(new Error(d.error)); }; w.onerror = e => { noteProblem('worker', e.message); for (const p of m.values()) p.no(new Error('Background worker stopped')); m.clear(); }; return (type, args, part) => new Promise((ok, no) => { m.set(++n, { ok, no, part }); w.postMessage({ type, ...args, id: n }); }); }
 const ask = rpc('/worker-query.js');
 const tileW = new Worker('/worker-tiles.js', { type: 'module' }), tileQ = new Map(); let tileN = 0;
 tileW.onmessage = ({ data: d }) => { tileQ.get(d.id)?.(d.b); tileQ.delete(d.id); };
-maplibregl.addProtocol('nb', p => new Promise(ok => { tileQ.set(++tileN, b => ok({ data: b })); tileW.postMessage({ id: tileN, key: p.url.slice(5).split('?')[0] }); }));
+maplibregl.addProtocol('nb', (p, abort) => new Promise((ok, no) => { const id = ++tileN; tileQ.set(id, b => ok({ data: b })); tileW.postMessage({ id, key: p.url.slice(5).split('?')[0] }); abort?.signal?.addEventListener('abort', () => { if (!tileQ.delete(id)) return; tileW.postMessage({ type: 'cancel', id }); no(new DOMException('Aborted', 'AbortError')); }); }));
+const liveTiles = () => tileW.postMessage({ type: 'live', on: set.live !== false }); liveTiles();
 maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
 // -------------------------------------------------------------------- map
@@ -42,33 +46,36 @@ const areas = new Areas(); await areas.init().catch(e => console.warn(e));
 let pins = (await S.get('meta', 'pins').catch(() => null)) || [];
 await Promise.all(['NB Medium', 'NB Bold'].map(f => document.fonts.load(`16px "${f}"`))).catch(() => {});
 const view = (await S.get('meta', 'view').catch(() => null)) || { center: [30, 24], zoom: 2.2 };
-const map = new maplibregl.Map({ container: 'map', style: mapStyle(isNight(), set.names), center: view.center, zoom: view.zoom, bearing: view.bearing || 0, attributionControl: false, maxPitch: 60, dragRotate: true, fadeDuration: 150, renderWorldCopies: true });
+const map = new maplibregl.Map({ container: 'map', style: mapStyle(isNight(), set.names), center: view.center, zoom: view.zoom, bearing: view.bearing || 0, attributionControl: false, maxPitch: 68, dragRotate: true, fadeDuration: 150, renderWorldCopies: true });
 map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '© OpenStreetMap contributors, Overture Maps Foundation, Natural Earth' }), 'bottom-left');
 { const shut = () => { const d = document.querySelector('.maplibregl-ctrl-attrib'); d?.classList.remove('maplibregl-compact-show'); d?.removeAttribute('open'); }; shut(); map.once('load', shut); }
-map.touchPitch.disable(); globalThis.nobars = { map, areas, set, route: () => cur.route };
+map.on('error', e => { console.warn('map', e.error?.message || e); noteProblem('map', e.error || 'unknown'); }); globalThis.nobars = { map, areas, set, route: () => cur.route };
 function addImages() {
   const px = 44;
   for (const g in GROUPS) { if (map.hasImage('g-' + g)) continue; const [, ic, col] = GROUPS[g]; const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" fill="${col}" stroke="${isNight() ? '#17211f' : '#fff'}" stroke-width="3"/><g transform="translate(11 11) scale(.917)" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[ic]}</g></svg>`; const im = new Image(px, px); im.onload = () => { if (!map.hasImage('g-' + g)) map.addImage('g-' + g, im); }; im.src = 'data:image/svg+xml,' + encodeURIComponent(svg); }
   const c = document.createElement('canvas'); c.width = 40; c.height = 24; const x = c.getContext('2d'); x.fillStyle = '#25634f'; x.beginPath(); x.roundRect(1, 1, 38, 22, 6); x.fill(); if (!map.hasImage('shield')) map.addImage('shield', x.getImageData(0, 0, 40, 24), { stretchX: [[10, 30]], stretchY: [[8, 16]], content: [4, 3, 36, 21], pixelRatio: 2 });
   const a = document.createElement('canvas'); a.width = 40; a.height = 24; const y = a.getContext('2d'); y.strokeStyle = isNight() ? '#c3cfca' : '#5c6a64'; y.lineWidth = 4; y.lineCap = y.lineJoin = 'round'; y.beginPath(); y.moveTo(5, 12); y.lineTo(34, 12); y.moveTo(26, 5); y.lineTo(34, 12); y.lineTo(26, 19); y.stroke(); if (!map.hasImage('oneway')) map.addImage('oneway', y.getImageData(0, 0, 40, 24));
 }
+// Towns glow like city lights from orbit while the map is dark and zoomed out.
+let LIGHTS = null; const drawLights = () => map.getSource('lights')?.setData(LIGHTS || EMPTY); const getLights = () => ask('lights').then(l => { const f = []; for (let i = 0; i < l.length; i += 3) f.push({ type: 'Feature', properties: { p: Math.log10(l[i + 2]) }, geometry: { type: 'Point', coordinates: [l[i], l[i + 1]] } }); LIGHTS = { type: 'FeatureCollection', features: f }; drawLights(); }).catch(() => {});
 const EMPTY = { type: 'FeatureCollection', features: [] }; const line = c => c && c.length > 1 ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } } : EMPTY;
 let cur = { route: null, track: [] };
 function overlays() {
-  addImages(); const add = (id, d) => map.getSource(id) || map.addSource(id, { type: 'geojson', data: d });
+  addImages(); drawLights(); threeD(); const add = (id, d) => map.getSource(id) || map.addSource(id, { type: 'geojson', data: d });
   add('areas', areaShapes()); add('route', line(cur.route?.line)); add('gap', gapShape()); add('track', line(cur.track));
   const L = (id, source, paint, o = {}) => map.getLayer(id) || map.addLayer({ id, type: 'line', source, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint, ...o }, 'labels');
-  L('areas', 'areas', { 'line-color': isNight() ? '#4cc79c' : '#0a5a43', 'line-width': 2, 'line-dasharray': [3, 2.5], 'line-opacity': .75 }, { maxzoom: 13, layout: {} });
-  L('track', 'track', { 'line-color': '#7a3fa0', 'line-width': 5, 'line-dasharray': [.2, 2] });
+  L('areas', 'areas', { 'line-color': isNight() ? '#7fe0ff' : '#1550c8', 'line-width': 1.6, 'line-opacity': .8 }, { maxzoom: 13, layout: {} });
+  L('track', 'track', { 'line-color': isNight() ? '#c79bff' : '#7a3fa0', 'line-width': 5, 'line-dasharray': [.2, 2] });
   const w = (a, b) => ['interpolate', ['linear'], ['zoom'], 8, a, 16, b];
-  L('route-case', 'route', { 'line-color': isNight() ? '#fff' : '#8f2300', 'line-width': w(6, 14) }); L('route', 'route', { 'line-color': '#f0561f', 'line-width': w(4, 10) }); L('gap', 'gap', { 'line-color': '#e8450f', 'line-width': 4, 'line-dasharray': [.2, 2] });
+  L('route-case', 'route', isNight() ? { 'line-color': '#3fc6ff', 'line-width': w(14, 34), 'line-blur': w(8, 20), 'line-opacity': .55 } : { 'line-color': '#0b2f86', 'line-width': w(6, 14) }); L('route', 'route', { 'line-color': isNight() ? '#a8ecff' : '#1f6bff', 'line-width': w(4, 9) }); L('gap', 'gap', { 'line-color': isNight() ? '#a8ecff' : '#1f6bff', 'line-width': 4, 'line-dasharray': [.2, 2] });
 }
 const areaShapes = () => ({ type: 'FeatureCollection', features: areas.list.filter(a => a.ready).map(a => { const [w, s, e, n] = rangeBounds(a.range); return line([[w, s], [e, s], [e, n], [w, n], [w, s]]); }) });
 const gapShape = () => { const r = cur.route; if (!r || r.straight) return EMPTY; return { type: 'FeatureCollection', features: [r.gapStart > 12 && line([r.from, r.line[0]]), r.gapEnd > 12 && line([r.line[r.line.length - 1], r.to])].filter(Boolean) }; };
 map.on('style.load', () => { try { overlays(); } catch (e) { console.error('overlays', e); } });
+const threeD = () => { if (!map.getLayer('h-3d')) return; map.setLayoutProperty('h-3d', 'visibility', set.three ? 'visible' : 'none'); $('#three').setAttribute('aria-pressed', String(set.three)); };
 const restyle = () => { applyTheme(); map.setStyle(mapStyle(isNight(), set.names), { diff: false }); };
 mq.addEventListener('change', () => set.theme === 'auto' && restyle());
-let rev = 0; const reloadTiles = () => { rev++; for (const s of ['n10', 'n12', 'b', 'r', 'h', 'p']) { const o = map.getSource(s); o?.setTiles([o.tiles[0].split('?')[0] + '?' + rev]); } map.getSource('areas')?.setData(areaShapes()); };
+let rev = 0;  const reloadTiles = () => { rev++; for (const s of ['n10', 'n12', 'b', 'r', 'h', 'p']) { const o = map.getSource(s); o?.setTiles([o.tiles[0].split('?')[0] + '?' + rev]); } map.getSource('areas')?.setData(areaShapes()); };
 areas.addEventListener('tiles', () => { ask('changed'); reloadTiles(); });
 
 // ------------------------------------------------------------- where am I
@@ -78,7 +85,7 @@ const waiters = [];
 function startGPS() {
   if (me.watch !== null) return; if (!navigator.geolocation) return toast('This device does not share its location.');
   me.watch = navigator.geolocation.watchPosition(p => {
-    const c = p.coords; me.at = [c.longitude, c.latitude]; me.acc = c.accuracy; me.alt = c.altitude; me.speed = c.speed || 0; if (c.heading != null && !isNaN(c.heading) && me.speed > 1.2) me.course = c.heading; else me.course = null; me.t = Date.now();
+    const c = p.coords; me.fine = true; me.at = [c.longitude, c.latitude]; me.acc = c.accuracy; me.alt = c.altitude; me.speed = c.speed || 0; if (c.heading != null && !isNaN(c.heading) && me.speed > 1.2) me.course = c.heading; else me.course = null; me.t = Date.now();
     dotM.setLngLat(me.at).addTo(map); dot.classList.remove('old'); $('#locate').classList.add('on'); drawAim(); while (waiters.length) waiters.shift().ok(me.at);
     if (nav) stepNav(); else if (me.follow) map.easeTo({ center: me.at, zoom: Math.max(map.getZoom(), 14.5), duration: 600 }); if (cur.recording) addTrack(); live?.();
   }, e => {
@@ -86,13 +93,19 @@ function startGPS() {
     else { dot.classList.add('old'); if (!me.at) toast('Still looking for GPS. Go outside or near a window; with no signal the first fix can take a few minutes.', 6000); }
   }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
 }
-const whereAmI = () => new Promise((ok, no) => { if (me.at && Date.now() - me.t < 60000) return ok(me.at); waiters.push({ ok, no }); startGPS(); });
+// Never leave anyone waiting: take a rough position if GPS is slow, and give up after 25 seconds.
+const whereAmI = () => new Promise((ok, no) => {
+  if (me.at && Date.now() - me.t < 60000) return ok(me.at); const w = { ok, no }; waiters.push(w); startGPS(); const drop = () => { const i = waiters.indexOf(w); if (i < 0) return false; waiters.splice(i, 1); return true; };
+  setTimeout(() => waiters.includes(w) && navigator.geolocation?.getCurrentPosition(p => { if (!drop()) return; if (!me.at) { me.at = [p.coords.longitude, p.coords.latitude]; me.acc = p.coords.accuracy; me.t = Date.now(); dotM.setLngLat(me.at).addTo(map); } ok(me.at); live?.(); }, () => {}, { enableHighAccuracy: false, maximumAge: 6e5, timeout: 15000 }), 4000);
+  setTimeout(() => { if (drop()) { toast('No position yet. Go outside or near a window and try again.', 5000); no(new Error('No position')); } }, 25000);
+});
 async function startCompass() { if (me.compass) return; const D = globalThis.DeviceOrientationEvent; if (!D) return; try { if (D.requestPermission && await D.requestPermission() !== 'granted') return; } catch { return; } me.compass = true;
   const on = e => { const a = e.webkitCompassHeading ?? (e.absolute && e.alpha != null ? 360 - e.alpha : null); if (a == null) return; me.heading = (a + (screen.orientation?.angle || 0)) % 360; drawAim(); aimTick?.(); }; addEventListener('deviceorientationabsolute' in globalThis ? 'deviceorientationabsolute' : 'deviceorientation', on); }
 function drawAim() { const a = me.course ?? me.heading; dot.classList.toggle('aim', a != null); if (a != null) dotM.setRotation(a); }
 function follow(on) { me.follow = on; $('#locate').classList.toggle('follow', on); }
 $('#locate').onclick = async () => { startCompass(); if (nav) { nav.free = false; $('#locate').classList.add('follow'); return stepNav(); } follow(true); try { const p = await whereAmI(); map.flyTo({ center: p, zoom: Math.max(map.getZoom(), 15), duration: 1200 }); } catch { follow(false); } };
 map.on('dragstart', () => { if (nav) { nav.free = true; $('#locate').classList.remove('follow'); } else follow(false); });
+$('#three').onclick = () => { const tilted = map.getPitch() > 20; set.three = !(set.three && tilted); saveSet(); threeD(); map.easeTo({ pitch: set.three ? 60 : 0, zoom: set.three ? Math.max(map.getZoom(), areas.has(...map.getCenter().toArray()) ? 15.6 : 0) : map.getZoom(), duration: 900 }); };
 $('#north').onclick = () => map.easeTo({ bearing: 0, pitch: 0 });
 map.on('rotate', () => { const b = map.getBearing(); $('#north').hidden = Math.abs(b) < 1 || !!nav; $('#north svg').style.transform = `rotate(${-b}deg)`; });
 
@@ -110,75 +123,100 @@ const toggle = (t, sub, on, fn) => { const b = h('button.sw', { role: 'switch', 
 function cover() {
   const c = map.getCenter(), a = areas.has(c.lng, c.lat), z = map.getZoom(), busy = areas.active, act = $('#cover-act'), n = areas.list.filter(x => x.ready).length; $('#cover').classList.toggle('ok', !!a);
   if (busy) { $('#cover-title').textContent = `Saving ${busy.name}`; $('#cover-sub').textContent = busy.state === 'finishing' ? 'Almost done' : busy.total ? `${Math.floor(busy.got / busy.total * 100)}% of ${fmtBytes(busy.total)}. Keep the app open` : 'Measuring'; act.textContent = 'View'; act.className = 'quiet'; act.onclick = offlineSheet; return; }
-  $('#cover-title').textContent = a ? 'Streets saved' : z < 7 ? 'Whole world' : 'Overview only'; if (!worldOK) $('#cover-title').textContent = 'Not saved yet';
-  $('#cover-sub').textContent = a ? a.name : z < 7 ? (n ? `${n} ${n === 1 ? 'area' : 'areas'} saved` : 'Zoom in to save') : 'No streets saved here';
-  act.textContent = a || z < 7 ? 'My maps' : 'Save area'; act.className = a || z < 7 ? 'quiet' : ''; act.onclick = a || z < 7 ? offlineSheet : saveMode;
+  $('#cover-title').textContent = a ? 'Streets saved' : z < 7 ? 'Whole world' : 'Not saved'; if (!worldOK) $('#cover-title').textContent = 'Not saved yet';
+  $('#cover-sub').textContent = a ? a.name : z < 7 ? (n ? `${n} ${n === 1 ? 'area' : 'areas'} saved` : 'Zoom in to save') : navigator.onLine && set.live !== false ? (z >= 14 ? 'Live streets' : 'Zoom in for live streets') : 'Overview only';
+  act.textContent = a || z < 7 ? 'My maps' : 'Save area'; act.className = a || z < 7 ? 'quiet' : ''; act.onclick = a || z < 7 ? offlineSheet : () => saveMode();
 }
 $('#cover').onclick = () => offlineSheet(); map.on('move', cover); map.on('moveend', () => { const c = map.getCenter(); S.put('meta', 'view', { center: [c.lng, c.lat], zoom: map.getZoom(), bearing: nav ? 0 : map.getBearing() }).catch(() => {}); });
 areas.addEventListener('change', () => { cover(); if (sheetName === 'offline') offlineSheet(); });
 
 // ------------------------------------------------------------ save an area
+// Pick a real place first, see its name, country and outline, choose how much of it, then save.
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const relDate = r => { if (!r) return ''; const [y, m, d] = r.slice(0, 10).split('-').map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
-async function saveMode() {
-  if (iOS && !installed) return welcome();
-  if (!navigator.onLine) return toast('You need a connection to save a new area. Areas already saved keep working.');
-  document.body.classList.add('framing'); $('#frame').hidden = false; map.easeTo({ pitch: 0, bearing: 0, duration: 0 }); if (map.getZoom() < 8.5) map.easeTo({ zoom: 10.5 });
-  let layers = new Set(Object.keys(LAYERS)), range, ctl, timer, estimate = 0, named = false;
-  const name = h('input.field', { id: 'area-name', 'aria-label': 'Name for this area', placeholder: 'Name', maxlength: 40, oninput: () => { named = true; } }), size = h('div.big', null, '…'), note = h('p', null, 'Measuring this area');
-  const go = btn('.main.wide', 'download', 'Save this area', async () => { const n = name.value.trim() || 'Saved area'; navigator.storage?.persist?.(); const r = range, l = [...layers]; closeSheet(); await areas.add(n, r, l); offlineSheet(); }, { disabled: true });
-  const s = sheet('save', X(), h('h2', null, 'Save this area'), h('p', null, 'Move and zoom the map until the frame covers where you are going.'), h('div.nums', null, size, note), name,
-    toggle('Buildings', 'Outlines of every building', true, on => { on ? layers.add('buildings') : layers.delete('buildings'); measure(); }), toggle('Businesses and house numbers', 'Needed to search for shops and addresses', true, on => { for (const k of ['places', 'addresses']) on ? layers.add(k) : layers.delete(k); measure(); }), h('div.acts', null, go));
-  const wide = innerWidth >= 760; const fit = () => root.style.setProperty('--gap', wide ? '40px' : s.offsetHeight + 18 + 'px'); fit();
-  function measure() { clearTimeout(timer); ctl?.abort(); go.disabled = true; size.textContent = '…'; note.textContent = 'Measuring'; note.className = ''; timer = setTimeout(async () => {
-    const f = $('#frame i').getBoundingClientRect(), a = map.unproject([f.left, f.bottom]), b = map.unproject([f.right, f.top]); range = boundsToRange([a.lng, a.lat, b.lng, b.lat]); const my = ctl = new AbortController();
-    const km = [dist([a.lng, a.lat], [b.lng, a.lat]), dist([a.lng, a.lat], [a.lng, b.lat])];
-    if (!named) ask('near', { at: [(a.lng + b.lng) / 2, (a.lat + b.lat) / 2], big: true }).then(c => { if (!named && my === ctl) name.value = c.en || c.name; }).catch(() => {});
-    if (tileCount(range) > MAX_TILES) { size.textContent = 'Too big'; note.textContent = 'Zoom in, or save it in several pieces.'; note.className = 'warn'; return; }
-    try { const p = await areas.estimate(range, [...layers], my.signal); if (my !== ctl) return; estimate = p.bytes; const st = await navigator.storage?.estimate?.().catch(() => null), free = st?.quota ? st.quota - st.usage : Infinity;
-      size.textContent = fmtBytes(p.bytes); const tight = p.bytes * KEEP > free * .95; note.textContent = !p.jobs.length ? 'There is no street data here.' : tight ? `Not enough space. About ${fmtBytes(free)} is free for this app.` : `to download, then about ${fmtBytes(p.bytes * KEEP)} kept. ${fmtDist(km[0])} by ${fmtDist(km[1])}. Use Wi-Fi.`; note.className = tight ? 'warn' : ''; go.disabled = tight || !p.jobs.length;
-    } catch (e) { if (my !== ctl || e.name === 'AbortError') return; size.textContent = 'No answer'; note.textContent = 'The map server could not be reached. Check your connection and move the map to try again.'; note.className = 'warn'; }
-    fit();
-  }, 450); }
-  map.on('moveend', measure); onClose = () => { ctl?.abort(); clearTimeout(timer); map.off('moveend', measure); $('#frame').hidden = true; document.body.classList.remove('framing'); }; measure();
+const flag = cc => cc ? String.fromCodePoint(...[...cc].map(c => 127397 + c.charCodeAt(0))) : '';
+const canSave = () => { if (iOS && !installed) { welcome(); return false; } if (!navigator.onLine) { toast('You need a connection to save a new area. Areas already saved keep working.'); return false; } return true; };
+const pickArea = () => { if (canSave()) openSearch(r => saveMode(r), true); };
+const kmBox = ([w, s, e, n]) => [dist([w, (s + n) / 2], [e, (s + n) / 2]) / 1000, dist([w, s], [w, n]) / 1000];
+const scaleBox = ([w, s, e, n], f) => { const x = (w + e) / 2, y = (s + n) / 2; return [x - (e - w) / 2 * f, y - (n - s) / 2 * f, x + (e - w) / 2 * f, y + (n - s) / 2 * f]; };
+function sizesOf(r) { // a town is saved whole; a big city also offers its centre
+  const k = kmBox(r.box), mean = Math.sqrt(k[0] * k[1]), half = 6.5, c = [r.at[0] - half / (111.32 * Math.cos(r.at[1] * Math.PI / 180)), r.at[1] - half / 111.32, r.at[0] + half / (111.32 * Math.cos(r.at[1] * Math.PI / 180)), r.at[1] + half / 111.32];
+  return r.kind === 'city' && mean > 17 ? [['centre', 'Centre', c], ['city', 'Whole city', r.box], ['wide', 'And around', scaleBox(r.box, 1.5)]] : [['city', r.kind === 'airport' ? 'Airport' : r.me ? 'Close by' : r.kind === 'hood' ? 'District' : 'Whole town', r.box], ['wide', 'And around', scaleBox(r.box, 2)], ['far', 'Wider', scaleBox(r.box, 3.5)]];
 }
+function saveMode(place) {
+  if (!canSave()) return; if (sheetName === 'save') closeSheet(); if (!(place && place.box)) place = null; follow(false); mark(null); clearRoute();
+  const sizes = place && sizesOf(place); let layers = new Set(Object.keys(LAYERS)), range, ctl, timer, moving = 0, size = place ? (sizes[0][0] === 'centre' && kmBox(place.box)[0] * kmBox(place.box)[1] > 900 ? 'centre' : 'city') : '', about = place;
+  const head = h('h2', { dir: 'auto' }), where = h('p.where', { dir: 'auto' }), big = h('div.big', null, '…'), note = h('p', null, 'Measuring this area'), sub = r => [flag(r.cc), r.sub].filter(Boolean).join('  ');
+  const label = () => { const n = about ? title(about) : 'This area'; head.textContent = size === 'centre' ? `Central ${n}` : n; where.textContent = about ? sub(about) : ''; go.lastChild.textContent = `Save ${head.textContent}`; };
+  const go = btn('.main.wide', 'download', 'Save', async () => { navigator.storage?.persist?.(); const r = range, l = [...layers], n = head.textContent, info = { sub: about?.sub || '', cc: about?.cc || '' }; closeSheet(); await areas.add(n, r, l, info); offlineSheet(); }, { disabled: true });
+  const pick = place && seg(sizes.map(([k, t]) => [k, t]), size, v => { size = v; label(); show(500); });
+  const s = sheet('save', X(), h('button.finder', { onclick: pickArea }, icon('search'), h('span', null, 'Search for another place')), head, where, pick, h('div.nums', null, big, note),
+    h('details', null, h('summary', null, 'What to include'), toggle('Buildings', 'Outlines and heights', true, on => { on ? layers.add('buildings') : layers.delete('buildings'); measure(); }), toggle('Businesses and house numbers', 'Needed to search for shops and addresses', true, on => { for (const k of ['places', 'addresses']) on ? layers.add(k) : layers.delete(k); measure(); })), h('div.acts', null, go));
+  document.body.classList.add('framing'); $('#frame').hidden = false; const rect = $('#frame i');
+  const space = () => { const wide = innerWidth >= 760, top = 20 + parseFloat(getComputedStyle($('#top')).top) - 10; return { left: wide ? 440 : 18, right: innerWidth - 18, top, bottom: wide ? innerHeight - 30 : Math.max(top + 150, innerHeight - s.offsetHeight - 16) }; };
+  function lay(ratio) { const a = space(), W = a.right - a.left, H = a.bottom - a.top; let w = W, h = H; if (ratio) { w = Math.min(W, H * ratio); h = w / ratio; } const x = a.left + (W - w) / 2, y = a.top + (H - h) / 2; Object.assign(rect.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' }); return { top: y, left: x, right: innerWidth - x - w, bottom: innerHeight - y - h }; }
+  function show(ms) { const b = sizes.find(z => z[0] === size)[2], k = kmBox(b), pad = lay(Math.min(1.8, Math.max(.6, k[0] / k[1]))); moving++; map.fitBounds(b, { padding: pad, pitch: 0, bearing: 0, duration: ms, linear: false }); }
+  function measure() { clearTimeout(timer); ctl?.abort(); go.disabled = true; big.textContent = '…'; note.textContent = 'Measuring'; note.className = ''; timer = setTimeout(async () => {
+    const f = rect.getBoundingClientRect(), a = map.unproject([f.left, f.bottom]), b = map.unproject([f.right, f.top]); range = boundsToRange([a.lng, a.lat, b.lng, b.lat]); const my = ctl = new AbortController(), mid = [(a.lng + b.lng) / 2, (a.lat + b.lat) / 2];
+    const inside = p => p[0] > a.lng && p[0] < b.lng && p[1] > a.lat && p[1] < b.lat; if (place && inside(place.at)) { about = place; label(); } else { const c = await ask('framed', { box: [a.lng, a.lat, b.lng, b.lat] }).catch(() => null); if (my !== ctl) return; about = c; if (!sizes || size) { size = ''; pick?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false')); } label(); if (c && !c.inside) { head.textContent = `Near ${title(c)}`; go.lastChild.textContent = 'Save this area'; } }
+    const km = [dist([a.lng, mid[1]], [b.lng, mid[1]]), dist([a.lng, a.lat], [a.lng, b.lat])];
+    if (tileCount(range) > MAX_TILES) { big.textContent = 'Too big'; note.textContent = 'Zoom in, or save it in several pieces.'; note.className = 'warn'; return; }
+    try { const p = await areas.estimate(range, [...layers], my.signal); if (my !== ctl) return; const st = await navigator.storage?.estimate?.().catch(() => null), free = st?.quota ? st.quota - st.usage : Infinity;
+      big.textContent = fmtBytes(p.bytes); const tight = p.bytes * KEEP > free * .95; note.textContent = !p.jobs.length ? 'There is no street data here.' : tight ? `Not enough space. About ${fmtBytes(free)} is free for this app.` : `download, about ${fmtBytes(p.bytes * KEEP)} kept. ${fmtDist(km[0])} by ${fmtDist(km[1])}. Use Wi-Fi.`; note.className = tight ? 'warn' : ''; go.disabled = tight || !p.jobs.length;
+    } catch (e) { if (my !== ctl || e.name === 'AbortError') return; big.textContent = 'No answer'; note.replaceChildren('The map server could not be reached. ', h('button.link', { onclick: measure }, 'Try again')); note.className = 'warn'; }
+  }, 350); }
+  // moving the map by hand turns the chosen size into a free frame
+  const moved = e => { if (e.originalEvent && size) { size = ''; pick?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false')); label(); } }, resized = () => { size && sizes ? show(0) : lay(); measure(); };
+  map.on('movestart', moved); map.on('moveend', measure); addEventListener('resize', resized);
+  onClose = () => { ctl?.abort(); clearTimeout(timer); map.off('moveend', measure); map.off('movestart', moved); removeEventListener('resize', resized); $('#frame').hidden = true; document.body.classList.remove('framing'); };
+  label(); if (place) show(map.getZoom() < 4 ? 2200 : 1400); else { lay(); map.easeTo({ pitch: 0, bearing: 0, duration: 0, ...(map.getZoom() < 8.5 && { zoom: 10.5 }) }); } measure();
+}
+async function saveAround() { if (!canSave()) return; closeSearch(); toast('Finding you', 20000); startCompass(); try { const at = await whereAmI(); $('#toast').hidden = true; const c = await ask('near', { at, big: true }).catch(() => null), box = aroundBox(at, 6); saveMode({ ...(c || { kind: 'hood', name: 'Around me', sub: '' }), kind: 'hood', me: true, at, box }); } catch { openSearch(r => saveMode(r), true); } }
 
 // ---------------------------------------------------------------- my maps
-const PACK = 'world-__WORLD__', WORLD = __WORLD_FILES__, WORLD_BYTES = __WORLD_BYTES__;
+const PACK = 'world', WORLD = __WORLD_FILES__, WORLD_BYTES = __WORLD_BYTES__;
 let worldOK = false, worldGot = 0, worldBusy = null;
 async function checkWorld() { try { const c = await caches.open(PACK); worldOK = (await Promise.all(WORLD.map(f => c.match(f)))).every(Boolean); } catch { worldOK = false; } return worldOK; }
 function getWorld() {
   return worldBusy ??= (async () => {
     if (await checkWorld()) return true; worldGot = 0; const c = await caches.open(PACK);
-    await Promise.all(WORLD.map(async f => { if (await c.match(f)) return; const r = await fetch(f, { cache: 'no-store' }); if (!r.ok) throw new Error('world ' + r.status); const parts = [], rd = r.body.getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); worldGot += value.length; if (sheetName === 'welcome') welcome(); else if (sheetName === 'offline') offlineSheet(); } await c.put(f, new Response(new Blob(parts), { headers: { 'Content-Type': 'application/octet-stream' } })); }));
+    await Promise.all(WORLD.map(async f => { for (let n = 0; ; n++) { let mine = 0; try {
+      if (await c.match(f)) return; const r = await fetch(f, { cache: 'no-store' }); if (!r.ok) throw new Error('answered ' + r.status); const parts = [], rd = r.body.getReader(); let shown = 0;
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); mine += value.length; worldGot += value.length; if (Date.now() - shown > 150) { shown = Date.now(); if (sheetName === 'welcome') welcome(); else if (sheetName === 'offline') offlineSheet(); } }
+      await c.put(f, new Response(new Blob(parts), { headers: { 'Content-Type': 'application/octet-stream' } })); return;
+    } catch (e) { worldGot -= mine; if (n > 3) throw e; console.warn('world, trying again', e.message); await new Promise(r => setTimeout(r, 700 * 2 ** n)); } } }));
     await Promise.race([navigator.serviceWorker?.ready, new Promise(r => setTimeout(r, 8000))]); // the app itself must be stored too before we say it is safe
-    await checkWorld(); tileW.postMessage({ type: 'reload' }); const w = map.getSource('world'); w?.setTiles([w.tiles[0].split('?')[0] + '?' + (++rev)]); cover(); ask('warm').catch(() => {}); return worldOK;
+    await checkWorld(); tileW.postMessage({ type: 'reload' }); const w = map.getSource('world'); w?.setTiles([w.tiles[0].split('?')[0] + '?' + (++rev)]); cover(); getLights(); return worldOK;
   })().finally(() => { worldBusy = null; if (sheetName === 'welcome') welcome(); else if (sheetName === 'offline') offlineSheet(); });
 }
 const bar = f => h('div.bar', null, h('i', { style: { width: Math.min(100, f * 100) + '%' } }));
 function areaRow(a) {
   const old = a.ready && areas.latest && a.release !== areas.latest, pct = a.total ? a.got / a.total : 0, busy = a.state === 'saving' || a.state === 'finishing';
-  return h('div.row', null, h('button.t', { onclick: () => { closeSheet(); map.fitBounds(rangeBounds(a.range), { padding: 40 }); }, style: { textAlign: 'start' } }, h('b', { dir: 'auto' }, a.name),
+  return h('div.row', null, h('button.t', { onclick: () => { closeSheet(); map.fitBounds(rangeBounds(a.range), { padding: 40 }); }, style: { textAlign: 'start' } }, h('b', { dir: 'auto' }, a.name), h('small', { dir: 'auto' }, [flag(a.cc), a.sub].filter(Boolean).join('  ')),
     a.ready && !busy && h('small', null, `${fmtBytes(a.kept)}. Map from ${relDate(a.release)}`), busy && h('small', null, a.state === 'finishing' ? 'Almost done' : a.total ? `${fmtBytes(a.got)} of ${fmtBytes(a.total)}` : 'Measuring'), a.queued && h('small', null, 'Waiting its turn'), !busy && !a.queued && !a.ready && h('small', null, a.total ? `Paused at ${Math.floor(pct * 100)}%` : 'Not started'), a.error && h('small.warn', null, a.error), (busy || (!a.ready && a.total > 0)) && bar(a.state === 'finishing' ? 1 : pct)),
     busy ? h('button.ic', { 'aria-label': `Pause ${a.name}`, onclick: () => areas.pause(a) }, icon('pause')) : !a.ready || a.done.length ? h('button.ic', { 'aria-label': `Resume ${a.name}`, onclick: () => areas.run(a) }, icon('play')) : old && h('button.ic', { 'aria-label': `Update ${a.name}`, onclick: () => areas.run(a) }, icon('refresh-cw')),
     h('button.ic', { 'aria-label': `Delete ${a.name}`, onclick: () => confirmDelete(a) }, icon('trash-2')));
 }
 function confirmDelete(a) { sheet('delete', X(offlineSheet), h('h2', { dir: 'auto' }, `Delete ${a.name}?`), h('p', null, 'Its streets, search and directions will no longer work without a connection. You can save it again later.'), h('div.acts', null, btn('.go', 'trash-2', 'Delete area', async () => { await areas.remove(a); offlineSheet(); }), btn('', null, 'Keep it', offlineSheet))); }
 async function offlineSheet() {
+  for (const a of areas.list) if (a.sub == null) { a.sub = ''; const [w, s, e, n] = rangeBounds(a.range); ask('framed', { box: [w, s, e, n] }).then(c => { a.sub = `${c.inside ? 'Covers' : 'Near'} ${title(c)}, ${c.sub}`; a.cc = c.cc; areas.persist(); if (sheetName === 'offline') offlineSheet(); }).catch(() => { a.sub = null; }); }
   const old = areas.list.filter(a => a.ready && areas.latest && a.release !== areas.latest && !a.queued && areas.active !== a);
   sheet('offline', X(), h('h2', null, 'My offline maps'),
     h('div.row', { style: { marginTop: '10px' } }, h('span.t', null, h('b', null, 'Whole world'), h('small', null, worldOK ? `Countries, highways, cities and towns. ${fmtBytes(WORLD_BYTES)}` : worldBusy ? `${fmtBytes(worldGot)} of ${fmtBytes(WORLD_BYTES)}` : 'Not on this phone yet'), worldBusy && bar(worldGot / WORLD_BYTES)), worldOK ? h('span.tick', { 'aria-label': 'Saved' }, icon('check')) : !worldBusy && h('button.ic', { 'aria-label': 'Download the world map', onclick: () => { getWorld().catch(worldFail); offlineSheet(); } }, icon('download'))),
     ...areas.list.map(areaRow), !areas.list.length && h('p', { style: { padding: '12px 0' } }, 'No streets saved yet. Save each place you might need before you travel; everything in it then works with no signal.'),
-    h('div.acts', null, btn('.main', 'square-plus', 'Save an area', saveMode), old.length > 0 && btn('', 'refresh-cw', `Update ${old.length === 1 ? old[0].name : `all ${old.length}`}`, () => old.forEach(a => areas.run(a)))),
+    h('div.acts', null, btn('.main', 'square-plus', 'Save a place', pickArea), old.length > 0 && btn('', 'refresh-cw', `Update ${old.length === 1 ? old[0].name : `all ${old.length}`}`, () => old.forEach(a => areas.run(a)))),
     areas.latest && h('p', null, old.length ? `A newer map from ${relDate(areas.latest)} is out.` : areas.list.some(a => a.ready) ? `Up to date. The newest map is from ${relDate(areas.latest)}.` : `The newest map is from ${relDate(areas.latest)}.`),
     pins.length > 0 && [h('h3', null, 'Saved places'), ...pins.map(p => row('bookmark', 'var(--sign)', title(p), p.sub || p.cat || '', me.at && fmtDist(dist(me.at, p.at)), () => { map.jumpTo({ center: p.at, zoom: Math.max(14, map.getZoom()) }); placeCard(p); }))],
     h('h3', null, 'Settings'),
     h('div.set', null, h('label', null, 'Names'), seg([['en', 'English'], ['local', 'Local'], ['both', 'Both']], set.names, v => { set.names = v; saveSet(); restyle(); })),
     h('div.set', null, h('label', null, 'Distance'), seg([['metric', 'km'], ['imperial', 'miles']], set.units, v => { set.units = v; saveSet(); })),
     h('div.set', null, h('label', null, 'Colours'), seg([['auto', 'Auto'], ['day', 'Day'], ['night', 'Night']], set.theme, v => { set.theme = v; saveSet(); restyle(); })),
-    h('p', { style: { fontSize: '14px', marginTop: '20px' } }, 'Map data © OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Esri, Foursquare, Meta, OpenAddresses, ESA WorldCover and Natural Earth. Live traffic and opening hours need a connection and are not included.'));
+    toggle('Live streets when online', 'Shows places you have not saved. Uses mobile data', set.live !== false, on => { set.live = on; saveSet(); liveTiles(); reloadTiles(); cover(); }),
+    problems.length > 0 && h('div.acts', null, btn('.bare', 'share', `Share error report (${problems.length})`, shareProblems), btn('.bare', null, 'Clear', () => { problems = []; S.put('meta', 'log', []); offlineSheet(); })),
+    h('p', { style: { fontSize: '14px', marginTop: '20px' } }, 'Version __APPV__. Map data © OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Esri, Foursquare, Meta, OpenAddresses, ESA WorldCover and Natural Earth. Live traffic and opening hours need a connection and are not included.'));
 }
-const worldFail = () => toast('The world map did not finish downloading. Open My maps to try again.', 5000);
+async function shareProblems() { const text = `No Bars __APPV__\n${navigator.userAgent}\n${problems.map(p => `${new Date(p.t).toISOString().slice(0, 16)} x${p.n} ${p.m}`).join('\n')}`; try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Report copied'); } } catch (e) { if (e.name !== 'AbortError') toast('Could not share the report'); } }
+const worldFail = e => { noteProblem('world', e); console.warn('world', e?.message || e); return toast('The world map did not finish downloading. Open My maps to try again.', 5000); };
 
 // ---------------------------------------------------------------- welcome
 function welcome() {
@@ -188,24 +226,29 @@ function welcome() {
   sheet('welcome', X(() => { S.put('meta', 'seen', 1); closeSheet(); }), h('h2', null, worldOK ? 'The world is on your phone' : 'Putting the world on your phone'),
     h('p', null, worldOK ? 'Every country, highway, city and town now opens with no signal.' : 'Countries, highways, cities and towns. This happens once.'), !worldOK && [bar(p), h('p', null, `${fmtBytes(worldGot)} of ${fmtBytes(WORLD_BYTES)}`)],
     h('h3', null, 'Next: save your streets'), h('p', { style: { marginTop: 0 } }, 'Street maps of the whole planet are hundreds of gigabytes, more than any phone holds. Save the cities you live in and travel to, and search and directions work there with no signal.'),
-    h('div.acts', null, btn('.main', 'locate-fixed', 'Save streets around me', async () => { S.put('meta', 'seen', 1); startCompass(); try { const at = await whereAmI(); map.jumpTo({ center: at, zoom: 11 }); saveMode(); } catch { /* message already shown */ } }), btn('', 'search', 'Find a city', () => { S.put('meta', 'seen', 1); closeSheet(); openSearch(); })),
+    h('div.acts', null, btn('.main', 'locate-fixed', 'Save streets around me', () => { S.put('meta', 'seen', 1); saveAround(); }), btn('', 'search', 'Choose a city', () => { S.put('meta', 'seen', 1); closeSheet(); pickArea(); })),
     !worldOK && !worldBusy && h('div.acts', null, btn('.wide', 'download', 'Try the world download again', () => { getWorld().catch(worldFail); welcome(); })));
 }
 
 // ----------------------------------------------------------------- search
 const CATS = ['hospital', 'pharmacy', 'police', 'fuel', 'water', 'toilets', 'grocery', 'food', 'cafe', 'hotel', 'mosque', 'money', 'charging', 'transit', 'parking'];
 const from = () => me.at && Date.now() - me.t < 9e5 ? me.at : map.getCenter().toArray();
-let onPick = null;
-function openSearch(pick) { onPick = typeof pick === 'function' ? pick : null; $('#search').hidden = false; $('#q').value = ''; blank(); $('#q').focus(); }
+let onPick = null, saving = false;
+function openSearch(pick, forSave) { onPick = typeof pick === 'function' ? pick : null; saving = !!forSave; $('#q').placeholder = saving ? 'City, district or airport' : 'Search places, streets, cities'; $('#search').hidden = false; $('#q').value = ''; blank(); $('#q').focus(); }
 function closeSearch() { $('#search').hidden = true; $('#q').blur(); }
 $('#open-search').onclick = () => openSearch(); $('#search-close').onclick = closeSearch;
-function blank() { $('#results').replaceChildren(...(onPick ? [] : [h('h3', null, me.at ? 'Closest to you' : 'Closest to the map centre'), h('div.cats', null, CATS.map(g => h('button', { onclick: () => nearby(g) }, h('span.g', { style: { background: GROUPS[g][2] } }, icon(GROUPS[g][1])), GROUPS[g][0])))]), ...(pins.length ? [h('h3', null, 'Saved places'), ...pins.map(resultRow)] : [])); }
-const look = r => r.kind === 'place' ? [GROUPS[r.group][1], GROUPS[r.group][2]] : r.kind === 'street' ? ['route', '#53615c'] : r.kind === 'city' || r.kind === 'country' ? ['landmark', 'var(--sign)'] : ['map-pin', 'var(--flare)'];
+function blank() { if (saving) return $('#results').replaceChildren(h('h3', null, 'Which place do you want offline?'), row('locate-fixed', 'var(--flare)', 'Around me', 'Uses your position', '', saveAround), ...(map.getZoom() >= 7 ? [row('map', 'var(--sign)', 'What the map shows now', 'Then move the frame where you need it', '', () => { closeSearch(); saveMode(); })] : []), h('p.none', null, 'Or type any city, town, district or airport code in the world.')); $('#results').replaceChildren(...(onPick ? [] : [h('h3', null, me.at ? 'Closest to you' : 'Closest to the map centre'), h('div.cats', null, CATS.map(g => h('button', { onclick: () => nearby(g) }, h('span.g', { style: { background: GROUPS[g][2] } }, icon(GROUPS[g][1])), GROUPS[g][0])))]), ...(pins.length ? [h('h3', null, 'Saved places'), ...pins.map(resultRow)] : [])); }
+const WIDE = new Set(['city', 'hood', 'airport', 'region', 'country']);
+const look = r => r.kind === 'place' ? [GROUPS[r.group][1], GROUPS[r.group][2]] : r.kind === 'street' ? ['route', '#53615c'] : r.kind === 'airport' ? ['plane', '#3564d8'] : WIDE.has(r.kind) ? ['landmark', 'var(--sign)'] : ['map-pin', 'var(--flare)'];
 const subOf = r => [second(r), r.kind === 'place' ? r.cat && r.cat[0].toUpperCase() + r.cat.slice(1) : r.sub, r.addr].filter(Boolean).join(' · ');
-const resultRow = r => row(...look(r), title(r), subOf(r), fmtDist(dist(from(), r.at)), () => { closeSearch(); if (onPick) return onPick(r); follow(false); map.jumpTo({ center: r.at, zoom: r.kind === 'country' ? 5 : r.kind === 'city' ? (r.pop > 1e6 ? 11 : 13) : 16 }); placeCard(r); });
-const needArea = () => areas.list.some(a => a.ready) ? 'Only cities and towns are searchable outside your saved areas.' : 'You have not saved any streets yet, so only cities and towns can be found. Save an area to search its shops, streets and services.';
-function showResults(l, busy) { $('#results').replaceChildren(...(l.length ? l.map(resultRow) : [h('div.none', null, busy ? 'Searching your saved maps' : ['Nothing found. ', needArea()])])); }
-let qT; $('#q').oninput = () => { clearTimeout(qT); const q = $('#q').value; if (!q.trim()) { ask('search', { q: '', at: from() }); return blank(); } qT = setTimeout(async () => { try { const r = await ask('search', { q, at: from() }, p => { if ($('#q').value === q) p.length && showResults(p, true); }); if (r && $('#q').value === q) showResults(r); } catch { showResults([]); } }, 140); };
+function goTo(r, z) { follow(false); if (r.box) map.fitBounds(r.box, { padding: innerWidth >= 760 ? { left: 440, right: 40, top: 40, bottom: 40 } : { left: 20, right: 20, top: 80, bottom: innerHeight * .4 }, duration: 1600, pitch: 0 }); else map.flyTo({ center: r.at, zoom: r.kind === 'country' ? 4.6 : r.kind === 'region' ? 6.5 : z || 16, duration: 1600 }); }
+const resultRow = r => { const e = row(...look(r), title(r), subOf(r), me.at || !WIDE.has(r.kind) ? fmtDist(dist(from(), r.at)) : '', async () => {
+  if (saving && (r.kind === 'country' || r.kind === 'region')) { $('#q').blur(); const l = await ask('cities', { cc: r.cc, rid: r.rid }).catch(() => []); return $('#results').replaceChildren(h('h3', null, `Largest places in ${title(r)}`), ...l.map(resultRow)); }
+  closeSearch(); if (onPick) return onPick(r); goTo(r); placeCard(r); });
+  if (r.cc && WIDE.has(r.kind)) { const g = e.querySelector('.g'); g.classList.add('flag'); g.textContent = flag(r.cc); } return e; };
+const needArea = () => saving ? 'Check the spelling, or try the nearest bigger town.' : areas.list.some(a => a.ready) ? 'Only cities and towns are searchable outside your saved areas.' : 'You have not saved any streets yet, so only cities and towns can be found. Save an area to search its shops, streets and services.';
+function showResults(l, busy) { $('#results').replaceChildren(...(l.length ? [l[0].close && h('h3', null, 'Did you mean'), ...l.map(resultRow)].filter(Boolean) : [h('div.none', null, busy ? 'Searching your saved maps' : ['Nothing found. ', needArea()])])); }
+let qT; $('#q').oninput = () => { clearTimeout(qT); const q = $('#q').value; if (!q.trim()) { ask('search', { q: '', at: from() }); return blank(); } qT = setTimeout(async () => { try { const r = await ask('search', { q, at: from(), only: saving }, p => { if ($('#q').value === q) p.length && showResults(p, true); }); if (r && $('#q').value === q) showResults(r); } catch { showResults([]); } }, 140); };
 $('#search-form').onsubmit = e => { e.preventDefault(); $('#q').blur(); };
 async function nearby(g) { $('#q').blur(); $('#results').replaceChildren(h('div.none', null, 'Looking through your saved maps')); const l = await ask('nearby', { group: g, at: from() }).catch(() => []); $('#results').replaceChildren(h('h3', null, GROUPS[g][0]), ...(l.length ? l.map(resultRow) : [h('div.none', null, `None in your saved areas near here. `, areas.list.some(a => a.ready) ? '' : 'Save an area first; it brings its services with it.')])); }
 
@@ -215,13 +258,13 @@ function mark(at) { spot?.remove(); spot = at && new maplibregl.Marker({ element
 function drawPins() { while (keptMarks.length) keptMarks.pop().remove(); for (const p of pins) { const e = pinEl('.kept'); e.addEventListener('click', ev => { ev.stopPropagation(); placeCard(p); }); keptMarks.push(new maplibregl.Marker({ element: e, anchor: 'bottom' }).setLngLat(p.at).addTo(map)); } }
 const coord = at => `${at[1].toFixed(5)}, ${at[0].toFixed(5)}`;
 async function shareSpot(name, at) { const text = `${name}: ${coord(at)}`; try { if (navigator.share) await navigator.share({ text, url: `https://maps.apple.com/?ll=${at[1].toFixed(6)},${at[0].toFixed(6)}` }); else { await navigator.clipboard.writeText(text); toast('Coordinates copied'); } } catch (e) { if (e.name !== 'AbortError') toast(coord(at), 8000); } }
+const aroundBox = (at, km) => { const k = km / 111.32, x = k / Math.cos(at[1] * Math.PI / 180); return [at[0] - x, at[1] - k, at[0] + x, at[1] + k]; };
 function placeCard(r) {
-  clearRoute(); mark(r.at); const kept = pins.find(p => dist(p.at, r.at) < 3 && p.name === r.name), wide = r.kind === 'city' || r.kind === 'country', saved = areas.has(...r.at);
+  clearRoute(); mark(r.at); const kept = pins.find(p => dist(p.at, r.at) < 3 && p.name === r.name), wide = WIDE.has(r.kind), saved = areas.has(...r.at);
   sheet('place', X(), h('h2', { dir: 'auto' }, title(r)), second(r) && h('div.alt', { dir: 'auto' }, second(r)), h('p', { dir: 'auto' }, [r.kind === 'place' ? r.cat && r.cat[0].toUpperCase() + r.cat.slice(1) : r.sub, r.addr].filter(Boolean).join(' · ') || coord(r.at)), me.at && h('p', null, `${fmtDist(dist(me.at, r.at))} from you`),
-    h('div.acts', null, btn('.main', 'corner-up-right', 'Directions', () => directions(r)), !saved && r.kind !== 'country' && btn('', 'download', 'Save streets here', () => { map.jumpTo({ center: r.at, zoom: 11 }); saveMode(); }),
+    h('div.acts', null, r.kind !== 'country' && r.kind !== 'region' && btn('.main', 'corner-up-right', 'Directions', () => directions(r)), !saved && r.kind !== 'country' && r.kind !== 'region' && btn('', 'download', 'Save for offline', () => saveMode(r.box ? r : { ...r, kind: 'hood', box: aroundBox(r.at, 5) })),
       btn('', kept ? 'trash-2' : 'bookmark', kept ? 'Remove from saved' : 'Keep place', async () => { pins = kept ? pins.filter(p => p !== kept) : [{ ...r, score: undefined, dist: undefined }, ...pins]; await S.put('meta', 'pins', pins); drawPins(); placeCard(r); }), btn('', 'share', 'Share', () => shareSpot(title(r), r.at)), r.tel && h('a.btn', { href: 'tel:' + r.tel.replace(/[^+\d]/g, '') }, icon('phone'), 'Call')));
   onClose = () => { if (!cur.route && !cur.keep) mark(null); };
-  if (wide && map.getZoom() < 4) map.easeTo({ zoom: 6 });
 }
 map.on('click', async e => {
   if (nav || document.body.classList.contains('framing')) return; const b = [[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], fs = map.queryRenderedFeatures(b, { layers: ['p-poi', 'b-amenity', 'w-place'].filter(l => map.getLayer(l)) });
@@ -266,8 +309,8 @@ async function startNav(r, to) {
   nav = { g: new Guide(r, { say, pref: set.names, imperial: set.units === 'imperial' }), to, free: false }; const mine = nav; startCompass(); say(stepText(r.steps[0], set.names)); document.body.classList.add('nav'); $('#sign').hidden = false; $('#locate').classList.add('follow'); onClose = null; barNav(); stepNav();
   const relock = async () => { if (nav === mine && document.visibilityState === 'visible') nav.lock = await navigator.wakeLock?.request('screen').catch(() => null); }; nav.relock = relock; document.addEventListener('visibilitychange', relock); await relock();
 }
-function endNav() { document.removeEventListener('visibilitychange', nav.relock); nav.lock?.release?.().catch(() => {}); nav = null; trip = null; document.body.classList.remove('nav'); $('#sign').hidden = true; speechSynthesis?.cancel?.(); setRoute(null); mark(null); closeSheet(); $('#locate').classList.remove('follow'); map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); }
-function barNav(u) { sheet('nav', h('div.navbar', null, h('div.t', null, h('div.big', null, u ? fmtTime(u.time) : fmtTime(nav.g.r.time)), h('p', null, u ? `${fmtDist(u.left)}, arrive ${new Date(Date.now() + u.time * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : fmtDist(nav.g.r.dist))), h('button.ic', { 'aria-label': set.voice ? 'Turn voice off' : 'Turn voice on', onclick: () => { set.voice = !set.voice; saveSet(); if (!set.voice) speechSynthesis?.cancel?.(); barNav(u); } }, icon(set.voice ? 'volume-2' : 'volume-x')), btn('.go', null, 'End', endNav, { style: { flex: 'none' } }))); }
+function endNav() { document.removeEventListener('visibilitychange', nav.relock); nav.lock?.release?.().catch(() => {}); nav = null; trip = null; document.body.classList.remove('nav'); $('#sign').hidden = true; globalThis.speechSynthesis?.cancel?.(); setRoute(null); mark(null); closeSheet(); $('#locate').classList.remove('follow'); map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); }
+function barNav(u) { sheet('nav', h('div.navbar', null, h('div.t', null, h('div.big', null, u ? fmtTime(u.time) : fmtTime(nav.g.r.time)), h('p', null, u ? `${fmtDist(u.left)}, arrive ${new Date(Date.now() + u.time * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : fmtDist(nav.g.r.dist))), u && me.fine && h('div.speed', null, h('b', null, String(Math.round(me.speed * (set.units === 'imperial' ? 2.23694 : 3.6)))), set.units === 'imperial' ? 'mph' : 'km/h'), h('button.ic', { 'aria-label': set.voice ? 'Turn voice off' : 'Turn voice on', onclick: () => { set.voice = !set.voice; saveSet(); if (!set.voice) globalThis.speechSynthesis?.cancel?.(); barNav(u); } }, icon(set.voice ? 'volume-2' : 'volume-x')), btn('.go', null, 'End', endNav, { style: { flex: 'none' } }))); }
 async function stepNav() {
   if (!nav || !me.at) return; const n = nav, u = n.g.update(me.at, me.acc), sign = $('#sign');
   if (u.arrived) { const to = n.to; sign.className = ''; sign.replaceChildren(icon('flag'), h('div', null, h('div.d', null, 'Arrived'), h('div.n', { dir: 'auto' }, title(to)))); barNav(u); return; }
@@ -291,15 +334,16 @@ async function strandedSheet() {
     if (placed && dist(placed, me.at) < 300) return; placed = me.at; const at = me.at;
     ask('near', { at }).then(t => { town.textContent = `${fmtDist(t.dist)} from ${title(t)}, ${t.country || ''}`; cc = t.cc; drawCalls(); }).catch(() => {});
     const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'], found = (await Promise.all(['hospital', 'police', 'water', 'fuel', 'grocery'].map(g => ask('nearby', { group: g, at, max: 1 }).catch(() => [])))).flat(); help.replaceChildren(...(found.length ? found.map(r => row(...look(r), title(r), GROUPS[r.group][0], `${fmtDist(r.dist)} ${dirs[Math.round(bearing(at, r.at) / 45) % 8]}`, () => { map.jumpTo({ center: r.at, zoom: 15 }); placeCard(r); })) : [h('p', { style: { marginTop: 0 } }, 'No streets are saved around here, so nearby services are unknown.')])); };
-  live(); startGPS(); startCompass();
+  live(); startCompass(); whereAmI().catch(e => { if (me.at) return; c.textContent = 'No position yet'; info.textContent = e?.code === 1 ? 'Location is turned off for this app. Turn it on, then open this again.' : 'Still looking. Go outside with open sky, or near a window, and keep this open. With no signal the first fix can take a few minutes.'; });
 }
 $('#sos').onclick = strandedSheet;
 
 // ------------------------------------------------------------------ start
 drawPins(); await checkWorld(); cover();
-if ('serviceWorker' in navigator && !location.search.includes('nosw')) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('/sw.js').then(r => { if (navigator.onLine) r.update().catch(() => {}); }).catch(e => console.warn('sw', e)); navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('No Bars was updated. The new version opens next time.'); }); }
+if ('serviceWorker' in navigator && !location.search.includes('nosw')) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('/sw.js').then(r => { if (navigator.onLine) r.update().catch(() => {}); }).catch(e => console.warn('sw', e)); navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; if (!nav && !areas.active && performance.now() < 30000 && $('#search').hidden && !document.body.classList.contains('framing')) location.reload(); else toast('No Bars was updated.', 9000, ['Restart', () => location.reload()]); }); }
 if (!(await S.get('meta', 'seen').catch(() => 0)) || (iOS && !installed)) welcome();
-if (!worldOK && navigator.onLine) getWorld().catch(worldFail); else ask('warm').catch(() => {});
+if (!worldOK && navigator.onLine) getWorld().catch(worldFail); else getLights();
 if (navigator.onLine) areas.check().then(r => { const old = areas.list.filter(a => a.ready && a.release !== r); if (old.length) toast(`A newer map is out (${relDate(r)}). Update in My maps.`, 5000); }).catch(() => {});
-addEventListener('online', () => { if (!worldOK) getWorld().catch(worldFail); areas.check().catch(() => {}); });
+areas.resume(); document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; cover(); setTimeout(() => areas.resume(), 1500); });
+addEventListener('offline', cover); addEventListener('online', () => { reloadTiles(); cover(); areas.resume(); if (!worldOK) getWorld().catch(worldFail); areas.check().catch(() => {}); });
 if (navigator.permissions) navigator.permissions.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') startGPS(); }).catch(() => {});

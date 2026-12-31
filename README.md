@@ -4,14 +4,14 @@ A world map for your phone that keeps working with no signal: map, search, drivi
 
 ## What is on the phone
 
-- **The whole world, automatically (19 MB).** Every country, border, highway and river, plus 192,000 searchable cities and towns.
-- **Street-level detail for the areas you save.** Roads, buildings, shops, services and (where published) house numbers. Pick any area on Earth; the app shows the size first. Central Riyadh, 20 x 20 km, is about 50 MB to download and 16 MB kept.
+- **The whole world, automatically (23 MB).** Every country, border, highway and river, plus 333,000 searchable cities, towns, districts and airports, with spelling mistakes and other alphabets understood.
+- **Street-level detail for the areas you save.** Roads, buildings, shops, services and (where published) house numbers. Type a place, check it on the map with its country and size, then confirm. Central Riyadh, 20 x 20 km, is about 50 MB to download and 16 MB kept.
 
 Street maps of the entire planet are about 585 GB, so they cannot all fit on a phone.
 
 ## Where the maps come from
 
-[Overture Maps](https://overturemaps.org), built from OpenStreetMap and others, with a new release about once a month. The app reads the newest release directly from Overture's public storage, trims it on the phone, and tells you when a newer one is out. Traffic, closures and opening hours need a connection and are not included.
+[Overture Maps](https://overturemaps.org), built from OpenStreetMap and others, with a new release about once a month. The app reads the newest release directly from Overture's public storage, trims it on the phone, and tells you when a newer one is out. With a connection you can also look at streets anywhere without saving them. Traffic, closures and opening hours need a connection and are not included.
 
 ## Put it on Cloudflare
 
@@ -24,13 +24,16 @@ Every later push to the connected branch publishes again. From a computer: `npm 
 
 - `npm run dev` builds and serves on http://localhost:8787
 - `npm test` drives the real app in a browser, including with the server stopped and the network off
-- `tools/world-places.py` and `tools/build-world.mjs` rebuild the world overview
+- `npm run test:webkit` does the same in Safari's engine on Linux (`apt-get install webkit2gtk-driver xvfb`)
+- `tools/build-world.mjs` rebuilds the world map; `tools/world-places.py` then `tools/build-places.mjs` rebuild the place list
+- `tools/make-icons.mjs` draws the icons
 
 | File | Job |
 | --- | --- |
 | `src/live.js` | Finds which bytes of the live release cover an area |
 | `src/trim.js` | Shrinks raw tiles; builds the road network and search text |
 | `src/route.js`, `src/guide.js` | Directions and turn-by-turn guidance |
+| `src/worker-tiles.js` | Feeds the map from the phone, or live when online |
 | `src/areas.js`, `src/worker-save.js` | Saving, pausing, updating and deleting areas |
 | `src/worker-query.js` | Search and nearby places |
 | `src/sw.js` | Keeps the app itself on the phone |

@@ -1,0 +1,6 @@
+// Passes requests to the map server on behalf of a test browser, and can be switched off or made to stall.
+import http from 'http'; import https from 'https'; import tls from 'tls';
+const HOST = 'overturemaps-extras-us-west-2.s3.amazonaws.com', px = process.env.HTTPS_PROXY && new URL(process.env.HTTPS_PROXY);
+const agent = new https.Agent({ keepAlive: true, maxSockets: 24 }); if (px) agent.createConnection = (o, cb) => { http.request({ host: px.hostname, port: px.port, method: 'CONNECT', path: HOST + ':443' }).on('connect', (_, s) => cb(null, tls.connect({ socket: s, servername: HOST }))).on('error', cb).end(); };
+export const relay = port => new Promise(ok => { const st = { mode: 'on', bytes: 0, n: 0 }; const s = http.createServer((q, r) => { st.n++; if (st.mode === 'off') return q.socket.destroy(); if (st.mode === 'stall') return;
+  const h = { ...q.headers, host: HOST }; delete h.connection; const u = https.request({ host: HOST, path: q.url, method: q.method, headers: h, agent }, a => { r.writeHead(a.statusCode, a.headers); a.on('data', d => st.bytes += d.length); a.pipe(r); }); u.on('error', () => q.socket.destroy()); q.pipe(u); }).listen(port, '127.0.0.1', () => ok(Object.assign(st, { close: () => s.close() }))); });

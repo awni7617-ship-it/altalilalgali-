@@ -12,40 +12,42 @@ export const KEEP = .3;
 
 export class Areas extends EventTarget {
   list = []; latest = null; pool = []; wait = new Map(); seq = 0; active = null;
-  async init() { this.list = (await S.get('meta', 'areas')) || []; for (const a of this.list) if (a.state === 'saving') a.state = 'paused'; this.latest = (await S.get('meta', 'latest')) || null; }
+  async init() { this.list = (await S.get('meta', 'areas')) || []; for (const a of this.list) if (a.state === 'saving' || a.state === 'finishing') { a.state = 'paused'; a.auto = true; } this.latest = (await S.get('meta', 'latest')) || null; }
   emit() { this.dispatchEvent(new Event('change')); }
   persist() { return S.put('meta', 'areas', this.list.map(a => ({ ...a }))); }
   has(lon, lat) { const x = lon2x(lon, 14), y = lat2y(lat, 14); return this.list.find(a => a.ready && x >= a.range.x0 && x < a.range.x1 + 1 && y >= a.range.y0 && y < a.range.y1 + 1); }
   async check() { const r = await latestRelease(); if (r !== this.latest) { this.latest = r; await S.put('meta', 'latest', r); } this.emit(); return r; }
   async estimate(range, layers, signal) { const rel = this.latest || await this.check(); return plan(rel, range, layers, signal); }
 
-  workers() { while (this.pool.length < 3) { const w = new Worker('/worker-save.js', { type: 'module' }); w.onmessage = ({ data: m }) => { const p = this.wait.get(m.id); if (!p) return; if (m.got) return p.got?.(m.got); this.wait.delete(m.id); m.ok ? p.ok(m.r) : p.no(Object.assign(new Error(m.error), { name: m.name, gone: m.gone })); }; w.onerror = e => { for (const p of this.wait.values()) p.no(new Error(e.message || 'Background worker stopped')); this.wait.clear(); }; this.pool.push(w); } return this.pool; }
+  workers() { while (this.pool.length < 3) { const w = new Worker('/worker-save.js', { type: 'module' }); w.onmessage = ({ data: m }) => { const p = this.wait.get(m.id); if (!p) return; if (m.got !== undefined) return p.got?.(m.got); this.wait.delete(m.id); m.ok ? p.ok(m.r) : p.no(Object.assign(new Error(m.error), { name: m.name, gone: m.gone })); }; w.onerror = e => { for (const p of this.wait.values()) p.no(new Error(e.message || 'Background worker stopped')); this.wait.clear(); }; this.pool.push(w); } return this.pool; }
   send(i, msg, got) { const id = ++this.seq; return new Promise((ok, no) => { this.wait.set(id, { ok, no, got }); this.workers()[i % 3].postMessage({ ...msg, id }); }); }
 
-  async add(name, range, layers = Object.keys(LAYERS)) {
-    const a = { id: Date.now().toString(36), name, range, layers, state: 'paused', ready: false, done: [], got: 0, size: 0, total: 0, kept: 0, release: null };
+  async add(name, range, layers = Object.keys(LAYERS), about = {}) {
+    const a = { ...about, id: Date.now().toString(36), name, range, layers, state: 'paused', ready: false, done: [], got: 0, size: 0, total: 0, kept: 0, release: null };
     this.list.unshift(a); await this.persist(); this.emit(); this.run(a); return a;
   }
   async run(a) {
     if (this.active) { a.queued = true; this.emit(); return; }
-    this.active = a; a.state = 'saving'; a.queued = false; a.error = ''; this.emit(); const lock = await navigator.wakeLock?.request('screen').catch(() => null);
+    let lanes = [], dead = false; this.active = a; a.state = 'saving'; a.queued = false; a.auto = true; a.error = ''; this.emit(); const lock = await navigator.wakeLock?.request('screen').catch(() => null);
     try {
       const rel = await this.check(); if (a.target !== rel) { a.target = rel; a.done = []; a.keptNew = 0; }
       const p = await plan(rel, a.range, a.layers); a.total = p.bytes; const done = new Set(a.done); a.got = p.jobs.reduce((s, j, i) => s + (done.has(i) ? j.len : 0), 0); this.emit();
       let i = 0, saved = Date.now(); const next = () => { while (i < p.jobs.length && done.has(i)) i++; return i < p.jobs.length ? i++ : -1; };
-      const lane = async w => { for (let k; a.state === 'saving' && (k = next()) >= 0;) { const n = await this.send(w, { type: 'job', release: rel, job: p.jobs[k] }, g => { a.got += g; this.emit(); }); done.add(k); a.done = [...done]; a.keptNew = (a.keptNew || 0) + n; if (Date.now() - saved > 1500) { saved = Date.now(); await this.persist(); } } };
-      await Promise.all([0, 1, 2, 0, 1, 2].map(lane));
+      const lane = async w => { for (let k; !dead && a.state === 'saving' && (k = next()) >= 0;) { const n = await this.send(w, { type: 'job', release: rel, job: p.jobs[k] }, g => { a.got += g; this.emit(); }); done.add(k); a.done = [...done]; a.keptNew = (a.keptNew || 0) + n; if (Date.now() - saved > 1500) { saved = Date.now(); await this.persist(); } } };
+      lanes = [0, 1, 2, 0, 1, 2].map(lane); await Promise.all(lanes);
       if (a.state !== 'saving') throw new DOMException('Paused', 'AbortError');
       a.state = 'finishing'; this.emit(); await this.overviews(a.range);
-      Object.assign(a, { state: 'ready', ready: true, release: rel, kept: a.keptNew, done: [], savedAt: Date.now() });
+      Object.assign(a, { state: 'ready', ready: true, release: rel, kept: a.keptNew, done: [], auto: false, savedAt: Date.now() });
     } catch (e) {
-      for (const w of this.pool) w.postMessage({ type: 'cancel' });
+      dead = true; for (const w of this.pool) w.postMessage({ type: 'cancel' }); await Promise.allSettled(lanes); // nothing may still be running when the next attempt starts
       if (a.state !== 'gone') { if (a.state !== 'paused') a.error = !navigator.onLine ? 'Connection lost. Resume when you are back online.' : /quota/i.test(e.name + e.message) ? 'Your phone is out of space for this app. Free some space, then resume.' : e.name === 'AbortError' ? '' : 'The download stopped. Resume to carry on where it left off.'; a.state = 'paused'; console.warn('save', e); }
     }
     lock?.release?.().catch(() => {}); this.active = null; if (a.state === 'gone') await this.wipe(a); await this.persist(); this.emit(); this.dispatchEvent(new Event('tiles'));
     const q = this.list.find(x => x.queued); if (q) this.run(q);
   }
-  pause(a) { a.queued = false; if (this.active === a) { a.state = 'paused'; for (const w of this.pool) w.postMessage({ type: 'cancel' }); } this.emit(); }
+  // Carry on with anything that was cut off, but never with what the person paused.
+  resume() { if (this.active || !navigator.onLine) return; const a = this.list.find(x => x.auto && x.state === 'paused' && !/space/.test(x.error || '')); if (a) this.run(a); }
+  pause(a) { a.queued = false; a.auto = false; if (this.active === a) { a.state = 'paused'; for (const w of this.pool) w.postMessage({ type: 'cancel' }); } this.emit(); }
   async overviews(r) { const l = []; for (const z of [12, 10]) { const s = 14 - z; for (let x = r.x0 >> s; x <= r.x1 >> s; x++) for (let y = r.y0 >> s; y <= r.y1 >> s; y++) l.push({ z, x, y }); } let i = 0; await Promise.all([0, 1, 2].map(async w => { while (i < l.length) await this.send(w, { type: 'overview', ...l[i++] }); })); }
   async remove(a) {
     this.list = this.list.filter(x => x !== a); const busy = this.active === a; a.state = 'gone';
