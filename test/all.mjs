@@ -1,0 +1,5 @@
+// Every check, a few at a time. Each has its own port and build folder, so they cannot disturb each other. node test/all.mjs [how many at once]
+import { spawn } from 'child_process';
+const todo = [['app', '.shots'], ['trip', '.shots/trip'], ['trouble', 'net'], ['places', '.shots/places'], ['trouble', 'phone'], ['ios', '.shots'], ['areas'], ['search'], ['motion']], T0 = Date.now(), secs = t => ((Date.now() - t) / 1e3).toFixed(0) + ' s'; let bad = 0;
+const run = ([n, a]) => new Promise(done => { const t = Date.now(), p = spawn('node', [`test/${n}.mjs`, ...(a ? [a] : [])], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; for (const s of [p.stdout, p.stderr]) s.on('data', d => { out += d; }); p.on('close', code => { if (code) bad++; console.log(code ? 'FAILED' : 'passed', n, a && !a.startsWith('.') ? a : '', secs(t)); if (code) console.log(out.split('\n').slice(-40).join('\n')); done(); }); });
+await Promise.all(Array.from({ length: +process.argv[2] || 3 }, async () => { while (todo.length) await run(todo.shift()); })); console.log(bad ? `${bad} FAILED` : 'ALL PASSED', secs(T0)); process.exit(bad ? 1 : 0);

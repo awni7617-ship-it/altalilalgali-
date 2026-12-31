@@ -9,7 +9,8 @@ const LIM = 4096;
 const open = raw => new VectorTile(new Reader(raw)).layers;
 const parse = s => { if (!s) return null; if (typeof s !== 'string') return s; try { return JSON.parse(s); } catch { return null; } };
 const flat = f => f.loadGeometry().map(r => { const o = new Array(r.length * 2); for (let i = 0; i < r.length; i++) { o[2 * i] = Math.round(r[i].x); o[2 * i + 1] = Math.round(r[i].y); } return o; });
-const names = p => { const j = parse(p.names); let n = p['@name'] || j?.primary || ''; if (/^[a-z]+_\d+$/i.test(n)) n = ''; const en = j?.common?.en; return en && en !== n ? { n, en } : { n: n || undefined }; };
+const plain = s => s && /[<&]/.test(s) ? s.replace(/<\/?[a-z][^>]*>/gi, '').replace(/&(amp|quot|apos|#39);/g, (m, k) => ({ amp: '&', quot: '"' })[k] || "'").trim() : s; // some shops put web page code in their name
+const names = p => { const j = parse(p.names); let n = plain(p['@name'] || j?.primary || ''); if (/^[a-z]+_\d+$/i.test(n)) n = ''; const en = plain(j?.common?.en); return en && en !== n ? { n, en } : { n: n || undefined }; };
 
 // ------------------------------------------------------------------- packing
 // {key: TypedArray | plain JSON} <-> one ArrayBuffer

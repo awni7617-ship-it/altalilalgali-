@@ -18,12 +18,12 @@ export const stepIcon = s => ({ depart: 'arrow-up', continue: 'arrow-up', rounda
 
 export class Guide {
   constructor(route, { say, pref, imperial }) { this.r = route; this.say = say; this.pref = pref; this.imperial = imperial; this.k = 0; this.off = 0; this.said = {}; const c = this.cum = [0]; for (let i = 1; i < route.line.length; i++) c.push(c[i - 1] + dist(route.line[i - 1], route.line[i])); this.len = c[c.length - 1]; }
-  // -> {at, bearing, step, next, toStep, left, time, off, arrived}
-  update(p, acc = 10) {
+  // -> {at, bearing, step, next, toStep, left, time, off, arrived}. s: metres along the route, when they are already known
+  update(p, acc = 10, known = null) {
     const L = this.r.line, scan = (a, b) => { let best = 1e9, bi = a, bt = 0; const kx = Math.cos(p[1] * Math.PI / 180); for (let i = a; i < b; i++) { const x0 = L[i][0], y0 = L[i][1], dx = (L[i + 1][0] - x0) * kx, dy = L[i + 1][1] - y0, l = dx * dx + dy * dy; let t = l ? ((p[0] - x0) * kx * dx + (p[1] - y0) * dy) / l : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; const ex = (p[0] - x0) * kx - t * dx, ey = p[1] - y0 - t * dy, d = Math.hypot(ex, ey) * 111320; if (d < best - .01) { best = d; bi = i; bt = t; } } return [best, bi, bt]; };
     let hi = this.k; while (hi < L.length - 1 && this.cum[hi] < this.cum[this.k] + 600) hi++;
     let lo = this.k; while (lo > 0 && this.cum[lo] > this.cum[this.k] - 40) lo--;
-    let [d, i, t] = scan(lo, Math.max(hi, lo + 1)); const lim = 35 + Math.min(acc, 60);
+    let [d, i, t] = known == null ? scan(lo, Math.max(hi, lo + 1)) : this.on(known); const lim = 35 + Math.min(acc, 60);
     if (d > lim) { const g = scan(0, L.length - 1); if (g[0] < 20) [d, i, t] = g; }
     this.off = d > lim ? this.off + 1 : 0; if (d <= lim) this.k = i;
     const at = [L[i][0] + t * (L[i + 1][0] - L[i][0]), L[i][1] + t * (L[i + 1][1] - L[i][1])], done = this.cum[i] + t * (this.cum[i + 1] - this.cum[i]), left = this.len - done;
@@ -32,8 +32,9 @@ export class Guide {
     let time = prev.dist ? prev.time * Math.min(1, toStep / prev.dist) : 0; for (let j = s; j < this.r.steps.length; j++) time += this.r.steps[j].time;
     const arrived = left < (this.r.mode === 'walk' ? 12 : 25) && d < lim + 20;
     this.speak(step, s, toStep, arrived);
-    return { at, bearing: bearing(L[i], L[i + 1]), step, next: this.r.steps[s + 1], toStep, left, time, off: this.off >= 3, away: d, arrived, s };
+    return { at, bearing: bearing(L[i], L[i + 1]), step, next: this.r.steps[s + 1], toStep, left, time, off: this.off >= 3, away: d, arrived, s, done };
   }
+  on(s) { const c = this.cum; let a = 0, b = c.length - 1; while (b - a > 1) { const m = a + b >> 1; c[m] <= s ? a = m : b = m; } return [0, a, c[a + 1] > c[a] ? Math.min(1, Math.max(0, (s - c[a]) / (c[a + 1] - c[a]))) : 0]; }
   speak(step, s, d, arrived) {
     const say = (k, t) => { if (!this.said[k]) { this.said[k] = 1; this.say(t); } };
     if (arrived) return say('end', 'You have arrived.'); if (step.type === 'arrive') return; const w = this.r.mode === 'walk';

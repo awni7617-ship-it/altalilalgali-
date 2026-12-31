@@ -73,6 +73,8 @@ async function citiesIn({ cc, rid }) { const w = await loadWorld(), o = []; for 
 async function framed(b) { const w = await loadWorld(); for (let i = 0; i < w.cities; i++) { const x = w.pos[2 * i], y = w.pos[2 * i + 1]; if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) return { ...cityOf(w, i), inside: true }; }
   const m = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; for (let i = 0; i < w.cities && w.pop[i] > 1e5; i++) { if (Math.abs(w.pos[2 * i + 1] - m[1]) > .4 || Math.abs(w.pos[2 * i] - m[0]) > .8) continue; const c = cityOf(w, i), e = c.box; if (m[0] > e[0] && m[0] < e[2] && m[1] > e[1] && m[1] < e[3]) return { ...c, inside: true }; } // part of a big city
   return near([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]); }
+// The big city a spot lies in, or else the closest town
+async function where(at) { const c = await framed([at[0] - 1e-6, at[1] - 1e-6, at[0] + 1e-6, at[1] + 1e-6]), w = await loadWorld(); return { ...c, country: w.byCC.get(c.cc)?.name, dist: dist(at, c.at) }; }
 export async function near(at, big) { // nearest known town, for "where am I"
   const w = await loadWorld(), k = Math.cos(at[1] * Math.PI / 180); let b = -1, bd = 1e9;
   for (let i = 0; i < w.cities; i++) { let dx = Math.abs(w.pos[2 * i] - at[0]); if (dx > 180) dx = 360 - dx; dx *= k; const dy = w.pos[2 * i + 1] - at[1], d = (dx * dx + dy * dy) / (big ? w.pop[i] + 3000 : 1); if (d < bd) { bd = d; b = i; } }
@@ -169,6 +171,7 @@ onmessage = ({ data: m }) => {
     if (m.type === 'cities') return citiesIn(m);
     if (m.type === 'nearby') return nearby(m.group, m.at, m.max);
     if (m.type === 'near') return near(m.at, m.big);
+    if (m.type === 'where') return where(m.at);
     if (m.type === 'detail') return detail(m.kind, m.z, m.x, m.y, m.i);
     if (m.type === 'changed') { lists = null; texts.clear(); held = 0; graphs.clear(); return true; }
     if (m.type === 'route') { const p = queue.then(() => route(m.from, m.to, m.mode, graph)); queue = p.catch(() => {}); return p; }
