@@ -12,7 +12,9 @@ export class You {
   constructor(map, { look, night, frame }) {
     this.map = map; this.look = look; this.night = night; this.onframe = frame; this.motion = new Motion(); this.kind = 'walk'; this.f = null; this.on = false; this.phase = 0; this.go = 0; this.run = 0; this.size = 1; this.spin = 0; this.steer = 0; this.tilt = 0; this.last = 0; this.raf = 0; this.camera = null; this.hold = 0; this.touch = 0; this.touched = 0; this.play = null;
     this.ready = models().then(m => { this.m = m; this.wake(); map.triggerRepaint(); return m; });
-    const c = map.getCanvasContainer(), t = e => { const now = performance.now(); if (this.touch > 1) this.hold = max(this.hold, now + 450); this.touch = e.touches.length; this.touched = now; if (!this.touch) this.wake(); }; // a pinch may glide to its end for (const k of ['touchstart', 'touchend', 'touchcancel']) c.addEventListener(k, t, { passive: true });
+    const c = map.getCanvasContainer(), t = e => { const now = performance.now(), n = [...e.touches].filter(p => c.contains(p.target)).length; if (this.touch > 1) this.hold = max(this.hold, now + 450); if (n || this.touch) this.touched = now; this.touch = n; if (!n) this.wake(); };
+    // Fingers on the map hold the camera, and a pinch may glide to its end. Heard on the whole page: a pin can vanish under a finger, and then its end is never told to the map
+    for (const k of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener(k, t, { passive: true, capture: true });
     c.addEventListener('mousedown', () => { this.touch = 1; }); addEventListener('mouseup', () => { if (this.touch) { this.touch = 0; this.touched = performance.now(); this.wake(); } }); c.addEventListener('wheel', () => { this.touched = performance.now(); this.hold = max(this.hold, this.touched + 350); }, { passive: true });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.wake(); });
   }

@@ -26,7 +26,7 @@ Every later push to the connected branch publishes again. From a computer: `npm 
 ## Working on it
 
 - `npm run dev` builds and serves on http://localhost:8787
-- `npm test` drives the real app in a browser, including with the server stopped and the network off. One part on its own: `node test/trip.mjs`, `node test/places.mjs` and so on
+- `npm test` drives the real app in a browser, including with the server stopped and the network off. One part on its own: `node test/trip.mjs`, `node test/places.mjs` and so on. `SITE=https://… node test/trip.mjs` tries the published site
 - `npm run test:webkit` does the same in Safari's engine on Linux (`apt-get install webkit2gtk-driver xvfb`)
 - `tools/build-world.mjs` rebuilds the world map; `tools/world-places.py` then `tools/build-places.mjs` rebuild the place list
 - `tools/make-icons.mjs` draws the icons; `tools/make-models.mjs` sculpts the cars and the person in `public/models.bin`

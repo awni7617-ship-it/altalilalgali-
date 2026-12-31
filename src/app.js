@@ -396,8 +396,9 @@ function nameSheet(r, o = {}) {
 }
 const ownPlaces = q => { const f = fold(q.trim()); return f.length < 1 ? [] : pins.filter(p => [p.label, p.name, p.en].some(n => n && ` ${fold(n)}`.includes(` ${f}`))); };
 
+let held = false, lifted = -1e9; // after a finger was held down, the tap reported as it lifts is not another wish
 map.on('click', async e => {
-  if (nav || /framing|aiming/.test(document.body.className)) return; const b = [[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], fs = map.queryRenderedFeatures(b, { layers: ['mine', 'p-poi', 'b-amenity', 'w-place'].filter(l => map.getLayer(l)) }), own = fs.find(f => f.layer.id === 'mine'), pin = own && pins.find(p => p.id === own.properties.i);
+  if (performance.now() - lifted < 700) return; if (nav || /framing|aiming/.test(document.body.className)) return; const b = [[e.point.x - 14, e.point.y - 14], [e.point.x + 14, e.point.y + 14]], fs = map.queryRenderedFeatures(b, { layers: ['mine', 'p-poi', 'b-amenity', 'w-place'].filter(l => map.getLayer(l)) }), own = fs.find(f => f.layer.id === 'mine'), pin = own && pins.find(p => p.id === own.properties.i);
   if (pin) return placeCard(pin); if (you.on && you.f && (q => Math.hypot(q.x - e.point.x, q.y - 16 - e.point.y) < 26)(map.project(you.f.at))) return lookSheet(you.kind, closeSheet);
   if (!fs.length) { if (['place', 'offline'].includes(sheetName)) closeSheet(); return; } const f = fs[0], at = f.geometry.coordinates;
   if (f.layer.id === 'w-place') { const r = { kind: 'city', name: f.properties.n, en: f.properties.en || '', sub: '', at }; placeCard(r); ask('near', { at }).then(c => { if (sheetName === 'place' && dist(c.at, at) < 5000) placeCard({ ...c }); }).catch(() => {}); return; }
@@ -405,7 +406,7 @@ map.on('click', async e => {
   const d = await ask('detail', { kind: amen ? 'w' : 't', z, x, y, i: f.properties.i }).catch(() => null); placeCard(d && d.name === f.properties.n ? d : { kind: 'place', group: f.properties.g, name: f.properties.n, en: f.properties.en || '', cat: GROUPS[f.properties.g]?.[0] || '', at });
 });
 { let t, p0; const drop = ll => { if (nav || /framing|aiming/.test(document.body.className)) return; navigator.vibrate?.(10); placeCard({ kind: 'point', name: 'Dropped pin', sub: coord(ll), at: ll }); };
-  map.on('touchstart', e => { clearTimeout(t); if (e.points.length > 1) return; p0 = e.point; t = setTimeout(() => drop(e.lngLat.toArray()), 550); }); map.on('touchmove', e => { if (p0 && e.point.dist(p0) > 9) clearTimeout(t); }); for (const k of ['touchend', 'touchcancel', 'movestart']) map.on(k, () => clearTimeout(t)); map.on('contextmenu', e => drop(e.lngLat.toArray())); }
+  map.on('touchstart', e => { clearTimeout(t); held = false; if (e.points.length > 1) return; p0 = e.point; t = setTimeout(() => { held = true; drop(e.lngLat.toArray()); }, 550); }); map.on('touchmove', e => { if (p0 && e.point.dist(p0) > 9) clearTimeout(t); }); for (const k of ['touchend', 'touchcancel', 'movestart']) map.on(k, () => { clearTimeout(t); if (held && k !== 'movestart') { held = false; lifted = performance.now(); } }); map.on('contextmenu', e => drop(e.lngLat.toArray())); }
 
 // ------------------------------------------------------------- directions
 function setRoute(r) { cur.route = r; map.getSource('route')?.setData(line(r?.line)); map.getSource('gap')?.setData(gapShape()); }
