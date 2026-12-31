@@ -1,6 +1,6 @@
 {
   "name": "nobars",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "type": "module",
   "description": "No Bars: a world map, search and turn-by-turn directions that keep working with no signal.",

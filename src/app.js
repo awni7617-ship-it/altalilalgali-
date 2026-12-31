@@ -13,6 +13,9 @@ import { Meter } from './meter.js';
 import { Portrait } from './portrait.js';
 import { LOOK, CARS, PAINTS, STYLES, SKINS, HAIRS, JACKETS } from './looks.js';
 
+// For a minute after an update is published, the page and this program can come from different versions. Look again in a moment rather than start with a mix
+if (document.documentElement.dataset.build !== '__BUILD__') { let n = 9; try { n = +sessionStorage.again || 0; sessionStorage.again = n + 1; } catch { /* nothing to count with: start as it is */ } if (n < 8) { setTimeout(() => location.reload(), 1000 + 1500 * n); await new Promise(() => {}); } } else try { delete sessionStorage.again; } catch { /* nothing to forget */ }
+
 const $ = s => document.querySelector(s), root = document.documentElement;
 const icon = (n, cls = 'i') => { const t = document.createElement('template'); t.innerHTML = `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ICONS['map-pin']}</svg>`; return t.content.firstChild; };
 // h('div.cls', {onclick}, ...children): text is always text, never markup
@@ -229,7 +232,10 @@ async function saveAround() { if (!canSave()) return; closeSearch(); toast('Find
 // ---------------------------------------------------------------- my maps
 const PACK = 'world', WORLD = __WORLD_FILES__, WORLD_BYTES = __WORLD_BYTES__;
 let worldOK = false, worldGot = 0, worldBusy = null;
-async function checkWorld() { try { const c = await caches.open(PACK); worldOK = (await Promise.all(WORLD.map(f => c.match(f)))).every(Boolean); } catch { worldOK = false; } return worldOK; }
+const SW = 'serviceWorker' in navigator && !location.search.includes('nosw') ? navigator.serviceWorker : null;
+const storeApp = async () => { try { const r = await SW?.register('/sw.js'); if (r && navigator.onLine) r.update().catch(() => {}); } catch (e) { console.warn('sw', e); } };
+const appStored = async () => !SW || !!(await SW.getRegistration().catch(() => null))?.active; // the map is no use without a signal unless the app itself is on the phone too
+async function checkWorld() { try { const c = await caches.open(PACK); worldOK = (await Promise.all([appStored(), ...WORLD.map(f => c.match(f))])).every(Boolean); } catch { worldOK = false; } return worldOK; }
 function getWorld() {
   return worldBusy ??= (async () => {
     if (await checkWorld()) return true; worldGot = 0; const c = await caches.open(PACK);
@@ -238,8 +244,9 @@ function getWorld() {
       for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); mine += value.length; worldGot += value.length; if (Date.now() - shown > 150) { shown = Date.now(); if (sheetName === 'welcome') welcome(); else if (sheetName === 'offline') offlineSheet(); } }
       await c.put(f, new Response(new Blob(parts), { headers: { 'Content-Type': 'application/octet-stream' } })); return;
     } catch (e) { worldGot -= mine; if (n > 3) throw e; console.warn('world, trying again', e.message); await new Promise(r => setTimeout(r, 700 * 2 ** n)); } } }));
-    await Promise.race([navigator.serviceWorker?.ready, new Promise(r => setTimeout(r, 8000))]); // the app itself must be stored too before we say it is safe
-    await checkWorld(); tileW.postMessage({ type: 'reload' }); const w = map.getSource('world'); w?.setTiles([w.tiles[0].split('?')[0] + '?' + (++rev)]); cover(); getLights(); return worldOK;
+    worldGot = WORLD_BYTES; tileW.postMessage({ type: 'reload' }); const w = map.getSource('world'); w?.setTiles([w.tiles[0].split('?')[0] + '?' + (++rev)]); getLights(); if (sheetName === 'welcome') welcome();
+    for (const t = Date.now(); !await appStored() && Date.now() - t < 90000; await new Promise(r => setTimeout(r, 500))) if (!await SW.getRegistration()) await storeApp(); // only then is it safe to say so
+    await checkWorld(); cover(); if (!worldOK) throw new Error('the app itself is not stored yet'); return true;
   })().finally(() => { worldBusy = null; if (sheetName === 'welcome') welcome(); else if (sheetName === 'offline') offlineSheet(); });
 }
 const bar = f => h('div.bar', null, h('i', { style: { width: Math.min(100, f * 100) + '%' } }));
@@ -284,7 +291,7 @@ function welcome() {
     h('ol.how', null, h('li', null, icon('share'), 'Tap the Share button in Safari'), h('li', null, icon('square-plus'), 'Choose Add to Home Screen, then Add'), h('li', null, icon('map'), 'Open No Bars from your Home Screen')), h('div.acts', null, btn('.bare', null, 'Look around here first', closeSheet)));
   const p = worldGot / WORLD_BYTES;
   sheet('welcome', X(() => { S.put('meta', 'seen', 1); closeSheet(); }), h('h2', null, worldOK ? 'The world is on your phone' : 'Putting the world on your phone'),
-    h('p', null, worldOK ? 'Every country, highway, city and town now opens with no signal.' : 'Countries, highways, cities and towns. This happens once.'), !worldOK && [bar(p), h('p', null, `${fmtBytes(worldGot)} of ${fmtBytes(WORLD_BYTES)}`)],
+    h('p', null, worldOK ? 'Every country, highway, city and town now opens with no signal.' : 'Countries, highways, cities and towns. This happens once.'), !worldOK && [bar(p), h('p', null, p < 1 ? `${fmtBytes(worldGot)} of ${fmtBytes(WORLD_BYTES)}` : 'Almost done')],
     h('h3', null, 'Next: save your streets'), h('p', { style: { marginTop: 0 } }, 'Street maps of the whole planet are hundreds of gigabytes, more than any phone holds. Save the cities you live in and travel to, and search and directions work there with no signal.'),
     h('div.acts', null, btn('.main', 'locate-fixed', 'Save streets around me', () => { S.put('meta', 'seen', 1); saveAround(); }), btn('', 'search', 'Choose a city', () => { S.put('meta', 'seen', 1); closeSheet(); pickArea(); })),
     !worldOK && !worldBusy && h('div.acts', null, btn('.wide', 'download', 'Try the world download again', () => { getWorld().catch(worldFail); welcome(); })));
@@ -521,7 +528,8 @@ $('#sos').onclick = strandedSheet; $('#add').onclick = saveSheet;
 
 // ------------------------------------------------------------------ start
 await checkWorld(); cover();
-if ('serviceWorker' in navigator && !location.search.includes('nosw')) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('/sw.js').then(r => { if (navigator.onLine) r.update().catch(() => {}); }).catch(e => console.warn('sw', e)); navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; if (!nav && !areas.active && performance.now() < 30000 && $('#search').hidden && !document.body.classList.contains('framing')) location.reload(); else toast('No Bars was updated.', 9000, ['Restart', () => location.reload()]); }); }
+if (SW) { const had = !!SW.controller; storeApp(); SW.addEventListener('controllerchange', async () => { if (!had && await fetch('/').then(async r => (await r.text()).includes('data-build="__BUILD__"'), () => true)) return; // a first visit: what was stored is what is running
+    if (!nav && !areas.active && performance.now() < 30000 && $('#search').hidden && !document.body.classList.contains('framing')) location.reload(); else toast('No Bars was updated.', 9000, ['Restart', () => location.reload()]); }); }
 if (!(await S.get('meta', 'seen').catch(() => 0)) || (iOS && !installed)) welcome();
 if (!worldOK && navigator.onLine) getWorld().catch(worldFail); else getLights();
 if (navigator.onLine) areas.check().then(r => { const old = areas.list.filter(a => a.ready && a.release !== r); if (old.length) toast(`A newer map is out (${relDate(r)}). Update in My maps.`, 5000); }).catch(() => {});

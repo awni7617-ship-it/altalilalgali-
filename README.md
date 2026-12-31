@@ -42,6 +42,6 @@ Every later push to the connected branch publishes again. From a computer: `npm 
 | `src/worker-tiles.js` | Feeds the map from the phone, or live when online |
 | `src/areas.js`, `src/worker-save.js` | Saving, pausing, updating and deleting areas |
 | `src/worker-query.js` | Search and nearby places |
-| `src/sw.js` | Keeps the app itself on the phone |
+| `src/sw.js` | Keeps the app itself on the phone. An update is stored only when every file matches its fingerprint |
 
 Map data © OpenStreetMap contributors (ODbL), Overture Maps Foundation, Natural Earth and others.
