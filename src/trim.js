@@ -3,7 +3,8 @@
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader as Reader } from 'pbf';
 import { encodeTile } from './mvt.js';
-import { EXT, fold, groupOf, GROUPS, unitMetres } from './geo.js';
+import { EXT, fold, GROUPS, unitMetres, x2lon, y2lat } from './geo.js';
+import { kindOf } from './kinds.js';
 const LIM = 4096;
 
 const open = raw => new VectorTile(new Reader(raw)).layers;
@@ -189,12 +190,8 @@ export function trimBuildings(raw) {
 }
 
 // -------------------------------------------------------------------- places
-// The live data files many small clinics under "hospital". When it matters most
-// that is dangerous, so a hospital must also call itself one.
-const HOSPITAL = /hospi|h[oô]pital|ospedal|krankenhaus|klinikum|infirmary|medical (city|cent)|emergency|ziekenhuis|sjukhus|sygehus|sykehus|sairaala|k[oó]rh[aá]z|nemocnic|szpital|spital|hastane|bolnic|rumah sakit|bệnh viện|مستشف|المدينة الطبية|طوارئ|بیمارستان|ہسپتال|בית.?חולים|больниц|лікарн|болниц|νοσοκομ|अस्पताल|হাসপাতাল|โรงพยาบาล|병원|医院|醫院|病院/i;
-const realGroup = (g, nm) => g === 'hospital' && !HOSPITAL.test(nm.n + ' ' + (nm.en || '')) ? 'clinic' : g;
 const clean = s => String(s || '').replace(/[\t\n\r]+/g, ' ').trim();
-export function trimPlaces(raw) {
+export function trimPlaces(raw, tx, ty) {
   const l = open(raw).place, rows = [];
   for (let i = 0; l && i < l.length; i++) {
     const f = l.feature(i), p = f.properties;
@@ -202,7 +199,7 @@ export function trimPlaces(raw) {
     const g = f.loadGeometry()[0][0]; if (g.x < 0 || g.y < 0 || g.x >= EXT || g.y >= EXT) continue;
     const nm = names(p); if (!nm.n) continue;
     const tax = parse(p.taxonomy), h = tax?.hierarchy || [], cat = h.length ? h.join('>') : p.basic_category || '';
-    const ad = parse(p.addresses)?.[0], group = realGroup(groupOf(cat), nm);
+    const ad = parse(p.addresses)?.[0], group = kindOf(cat, nm.n, nm.en, tx === undefined ? null : [x2lon(tx + .5, 14), y2lat(ty + .5, 14)]);
     rows.push({ nm, group, x: Math.round(g.x), y: Math.round(g.y), conf: p.confidence ?? .6, cat: clean((h[h.length - 1] || p.basic_category || '').replace(/_/g, ' ')),
       addr: clean([ad?.freeform, ad?.locality].filter(Boolean).join(', ')), tel: clean(parse(p.phones)?.[0]) });
   }

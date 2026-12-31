@@ -11,7 +11,7 @@ export function trimTile(name, raw, x, y) { // -> [[key, bytes]]
   const o = [];
   if (name === 'transportation') { const r = T.trimRoads(raw, y); o.push([`r/14/${x}/${y}`, r.tile], [`g/14/${x}/${y}`, r.graph], [`m/14/${x}/${y}`, r.major], [`s/14/${x}/${y}`, enc.encode(r.text)]); }
   else if (name === 'buildings') o.push([`h/14/${x}/${y}`, T.trimBuildings(raw)]);
-  else if (name === 'places') { const r = T.trimPlaces(raw); o.push([`p/14/${x}/${y}`, r.tile], [`t/14/${x}/${y}`, enc.encode(r.text)]); }
+  else if (name === 'places') { const r = T.trimPlaces(raw, x, y); o.push([`p/14/${x}/${y}`, r.tile], [`t/14/${x}/${y}`, enc.encode(r.text)]); }
   else if (name === 'addresses') o.push([`a/14/${x}/${y}`, enc.encode(T.trimAddresses(raw))]);
   else if (name === 'base') { const r = T.trimBase(raw); o.push([`b/13/${x}/${y}`, r.tile], [`o/13/${x}/${y}`, r.over], [`w/13/${x}/${y}`, enc.encode(r.text)]); }
   return o.filter(r => r[1] && r[1].length);

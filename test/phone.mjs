@@ -3,7 +3,7 @@ import { createRequire } from 'module'; import { spawn } from 'child_process'; i
 const { chromium } = createRequire('/opt/node22/lib/node_modules/')('playwright');
 export async function phone(name, port, O) {
   fs.mkdirSync(O, { recursive: true }); const site = process.env.SITE, out = 'dist-' + name, url = site || `http://localhost:${port}/`, srv = site ? { kill() {} } : spawn('node', ['build.mjs', '--serve'], { env: { ...process.env, PORT: port, OUT: out }, stdio: ['ignore', 'pipe', 'inherit'] }); // SITE=https://... tries the published app instead
-  if (!site) await new Promise(r => srv.stdout.on('data', d => String(d).includes(port) && r()));
+  if (!site) srv.once('exit', c => c && process.exit(1)), await new Promise(r => srv.stdout.on('data', d => String(d).includes(port) && r()));
   const br = await chromium.launch({ proxy: process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: 'localhost' } : undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const cx = await br.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1, geolocation: { latitude: 24.7113, longitude: 46.6744, accuracy: 8 }, permissions: ['geolocation'], locale: 'en-GB' }); cx.setDefaultTimeout(12000);
   // A clock that can be pushed forward and a GPS fed by hand, so a drive of minutes takes seconds
@@ -20,7 +20,7 @@ export async function phone(name, port, O) {
   });
   let bad = 0; const errs = [], T0 = Date.now(), log = (...a) => console.log(((Date.now() - T0) / 1e3).toFixed(1).padStart(5), ...a);
   const open = async () => { P.cdp = null; const p = P.pg = await cx.newPage(); p.on('pageerror', e => errs.push('PAGE ' + e.message)); p.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/GPU stall|WebGL|swiftshader/i.test(m.text())) errs.push(m.type() + ' ' + m.text().slice(0, 300)); }); await p.goto(url); return p; };
-  const P = { log, open, ev: (f, a) => P.pg.evaluate(f, a), sl: ms => P.pg.waitForTimeout(ms), shot: n => P.pg.screenshot({ path: `${O}/${n}.png` }), near: (a, b, d) => Math.abs(a - b) <= d,
+  const P = { log, open, cx, ev: (f, a) => P.pg.evaluate(f, a), sl: ms => P.pg.waitForTimeout(ms), shot: n => P.pg.screenshot({ path: `${O}/${n}.png` }), near: (a, b, d) => Math.abs(a - b) <= d,
     ok: (c, m, x = '') => { log(c ? 'ok  ' : 'BAD ', m, typeof x === 'string' ? x : JSON.stringify(x)); if (!c) bad++; }, step: async (n, f) => { try { await f(P.pg); } catch (e) { bad++; log('FAIL', n, e.message.split('\n').slice(0, 2).join(' ')); await P.shot('fail-' + n).catch(() => {}); } },
     // real fingers, not a mouse: fingers('Start', [x, y], ...), 'Move', then 'End' with none
     fingers: async (what, ...at) => { P.cdp ??= await cx.newCDPSession(P.pg); await P.cdp.send('Input.dispatchTouchEvent', { type: 'touch' + what, touchPoints: at.map(([x, y], id) => ({ x, y, id })) }); },

@@ -7,6 +7,11 @@ export const MAX_TILES = 9000;
 export const boundsToRange = b => alignRange({ x0: Math.floor(lon2x(b[0], 14)), y0: Math.floor(lat2y(b[3], 14)), x1: Math.floor(lon2x(b[2], 14)), y1: Math.floor(lat2y(b[1], 14)) });
 export const rangeBounds = r => [x2lon(r.x0, 14), y2lat(r.y1 + 1, 14), x2lon(r.x1 + 1, 14), y2lat(r.y0, 14)];
 export const tileCount = r => (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+// The squares a trip is likely to need: a band along the straight line
+export function band(a, b) {
+  const X = lon2x(a[0], 14), Y = lat2y(a[1], 14), dx = lon2x(b[0], 14) - X, dy = lat2y(b[1], 14) - Y, L = Math.hypot(dx, dy), w = Math.min(2.3, Math.max(1.25, .5 + L * .12)), o = [];
+  for (let x = Math.floor(Math.min(X, X + dx) - w); x <= Math.max(X, X + dx) + w; x++) for (let y = Math.floor(Math.min(Y, Y + dy) - w); y <= Math.max(Y, Y + dy) + w; y++) { const px = x + .5 - X, py = y + .5 - Y, t = L ? Math.min(1, Math.max(0, (px * dx + py * dy) / (L * L))) : 0; if (Math.hypot(px - t * dx, py - t * dy) <= w) o.push([x, y]); } return o;
+}
 // Trimmed maps end up far smaller than the download. Measured: roughly a quarter to a third.
 export const KEEP = .3;
 
@@ -18,6 +23,9 @@ export class Areas extends EventTarget {
   has(lon, lat) { const x = lon2x(lon, 14), y = lat2y(lat, 14); return this.list.find(a => a.ready && x >= a.range.x0 && x < a.range.x1 + 1 && y >= a.range.y0 && y < a.range.y1 + 1); }
   async check() { const r = await latestRelease(); if (r !== this.latest) { this.latest = r; await S.put('meta', 'latest', r); } this.emit(); return r; }
   async estimate(range, layers, signal) { const rel = this.latest || await this.check(); return plan(rel, range, layers, signal); }
+
+  // What the roads of a trip that are not on this phone would cost to fetch
+  async roads(a, b) { const l = band(a, b).filter(([x, y]) => !this.list.some(r => r.ready && x >= r.range.x0 && x <= r.range.x1 && y >= r.range.y0 && y <= r.range.y1)); if (!l.length) return null; const p = await plan(this.latest || await this.check(), l, ['transportation']); return { tiles: l, bytes: p.bytes }; }
 
   workers() { while (this.pool.length < 3) { const w = new Worker('/worker-save.js', { type: 'module' }); w.onmessage = ({ data: m }) => { const p = this.wait.get(m.id); if (!p) return; if (m.got !== undefined) return p.got?.(m.got); this.wait.delete(m.id); m.ok ? p.ok(m.r) : p.no(Object.assign(new Error(m.error), { name: m.name, gone: m.gone })); }; w.onerror = e => { for (const p of this.wait.values()) p.no(new Error(e.message || 'Background worker stopped')); this.wait.clear(); }; this.pool.push(w); } return this.pool; }
   send(i, msg, got) { const id = ++this.seq; return new Promise((ok, no) => { this.wait.set(id, { ok, no, got }); this.workers()[i % 3].postMessage({ ...msg, id }); }); }
